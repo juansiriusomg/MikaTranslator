@@ -43,3 +43,8 @@
 - Cada obra puede confirmar sus propios nombres, alias, género y tratamiento. Se verificaron los usos de un nombre ambiguo con Hy‑MT3 y se añadieron casos con personajes distintos y con referencias literales. El tratamiento de cortesía japonés tiene una salida neutral cuando falta evidencia del género.
 - Las advertencias de OCR, traducción y limpieza siguen requiriendo atención. Las alertas puramente informativas de clasificación se muestran sin cambiar por sí solas el estado de la página. Un control adicional detecta posibles globos omitidos en páginas con pocos recortes OCR.
 - Se verificó el recorrido de tres páginas reales en una copia local y se documentaron sus resultados y límites. [Pruebas](docs/PRUEBAS.md#reinicio-de-una-obra-cobertura-y-coherencia-de-personajes)
+
+## Punto de restauración y revisión de la actualización integral
+
+- Se versionó el estado actual como `v0.1.0`. Se verificaron el bundle de Git y la copia local de SQLite. [Versiones y recuperación](docs/VERSIONES.md)
+- La revisión detectó casos nuevos de nombres ambiguos y texto artístico que el sistema actual maneja de forma incorrecta. Se documentaron las brechas de la propuesta y el orden de evaluación para futuras mejoras. [Revisión de la actualización](docs/REVISION_ACTUALIZACION.md)

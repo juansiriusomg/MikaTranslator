@@ -22,6 +22,8 @@ El motor ligero conserva el glosario de coincidencias exactas. Su traducción es
 - [Instalación, diagnóstico, reparación, procedencia y licencias](docs/INSTALACION.md)
 - [Arquitectura, datos, procesos y mantenimiento](docs/ARQUITECTURA.md)
 - [Pruebas reproducibles, mediciones y criterios de aceptación](docs/PRUEBAS.md)
+- [Versiones y recuperación](docs/VERSIONES.md)
+- [Revisión de la propuesta de actualización integral](docs/REVISION_ACTUALIZACION.md)
 - [Avance y trabajo pendiente](PROGRESO.md)
 
 Las primeras pruebas usaron documentos generados por `tests/fixtures.py`. El reconocimiento, la traducción y edición se ejecutan localmente. Durante el procesamiento, llama.cpp abre un puerto autenticado en `127.0.0.1` para el proceso de Mika. Las descargas de dependencias y pesos se hacen en la instalación.
