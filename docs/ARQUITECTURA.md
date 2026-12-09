@@ -1,0 +1,75 @@
+# Arquitectura y mantenimiento
+
+## Estructura
+
+| Componente | Responsabilidad |
+|---|---|
+| `app/ui.py` | Ventana Qt, biblioteca, cola, trabajo asíncrono, ajustes y monitor. |
+| `app/viewer.py`, `app/editor.py` | Visualización, comparación, regiones y corrección manual. |
+| `app/store.py` | SQLite, migraciones, huellas, cola, historial, notas y correcciones. |
+| `app/imaging.py` | Inspección de archivos, rasterización por página, OCR, regiones, limpieza y tipografía. |
+| `app/worker.py` | Trabajo secuencial, puntos de control, traducción contextual y publicación progresiva. |
+| `app/translation.py` | Gestión de llama.cpp y OPUS‑MT, peticiones locales y liberación de modelos. |
+| `app/narrative.py` | Recuperación de diálogos anteriores y notas confirmadas. |
+| `app/resources.py` | Métricas de procesos, RAM, GPU y disco, prioridad y propiedad de procesos en Windows. |
+| `app/exporting.py` | PDF rasterizado, carpetas PNG/JPG y empaquetado ZIP/CBZ. |
+| `scripts/`, `tests/` | Instalación y diagnóstico reproducibles, pruebas sintéticas y medición. |
+
+## Selección de componentes
+
+- RapidOCR con ONNX Runtime reutiliza los modelos PP‑OCR para detección y reconocimiento en CPU. Se complementa con modelos específicos para coreano y cirílico. El OCR de Windows aporta una lectura opcional en los idiomas con paquete instalado. Manga OCR sigue siendo un candidato de comparación para furigana y japonés difícil. [RapidOCR](https://rapidai.github.io/RapidOCRDocs/main/en/) · [Manga OCR](https://github.com/kha-white/manga-ocr)
+- PDFium y Pillow cubren la importación, las miniaturas y las imágenes de trabajo. Qt para Python ofrece el visor y el editor nativos de Windows x64. SQLite permite confirmar cada cambio y recuperar la cola sin instalar un servicio aparte. [PDFium en Python](https://pypdfium2.readthedocs.io/en/stable/python_api.html) · [Qt para Windows](https://doc.qt.io/qt-6/windows.html) · [SQLite WAL](https://sqlite.org/wal.html)
+- Hy‑MT3 1.8B es el modelo contextual seleccionado para este equipo. Sus pesos Q4_K_M ocupan 1,35 GB y llama.cpp puede ejecutar el mismo archivo en CPU o Vulkan. OPUS‑MT cubre los dos pares prioritarios con menor presión de memoria. La selección se apoya en mediciones de calidad y consumo de los dos recorridos. [Hy‑MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) · [llama.cpp](https://github.com/ggml-org/llama.cpp) · [Mediciones](PRUEBAS.md)
+- OpenCV cubre las máscaras y reparaciones económicas. MI‑GAN añade reconstrucción aprendida en recortes complejos con activación explícita. Qwen3.5 se mantiene como revisor opcional por sus errores registrados en las pruebas. [MI‑GAN](https://github.com/Picsart-AI-Research/MI-GAN) · [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B)
+
+## Procesamiento y recuperación
+
+La importación guarda el orden de las páginas, referencias dentro de la fuente, capítulos a partir de marcadores o carpetas y una huella SHA‑256 para detectar obras duplicadas y cambios en el original. Los escaneos PDF compatibles se decodifican con los píxeles de su imagen nativa. PDFium rasteriza bajo demanda las demás páginas. Los archivos de ZIP y CBZ se leen en memoria con límites y sin extraer sus rutas al disco. PDFium se protege con un bloqueo por proceso. RapidOCR usa modelos ONNX locales para detectar líneas y agrupar regiones por geometría. Cada región tiene un ID, polígono o caja, idioma, texto, puntuación del OCR cuando existe y advertencias.
+
+El trabajador transita por detección, OCR confirmado, traducción por región, composición y validación. Guarda cada traducción en cuanto la obtiene. Los PNG se escriben atómicamente con nombres únicos y se publican mediante una transacción. Las exportaciones recorren instantáneas de resultados confirmados y cargan una imagen por vez. Un cambio manual modifica la revisión de la página. Un trabajador con una revisión anterior descarta su intento de publicación y vuelve a leer el estado. El editor combina los campos modificados con el último punto de control para conservar traducciones recién guardadas en otras regiones.
+
+En fondos simples se reparan los píxeles de los caracteres. En un globo cerrado, la rotulación calcula el centro del cuerpo, ajusta cada línea al ancho disponible y verifica que toda la tinta nueva quede dentro del interior. Comic Neue Bold es la fuente inicial de los diálogos cuando cubre los caracteres. En fondos complejos, MI‑GAN se activa por región. El traductor se descarga antes de abrir una sesión CPU de inpainting. El modelo trabaja en un recorte delimitado y el compositor toma de su salida solo los píxeles de la máscara aceptada. Al terminar la página se libera la sesión. Las variantes ambiguas conservan el original y se marcan para revisión. [Comic Neue](https://github.com/crozynski/comicneue)
+
+La pausa cooperativa termina la unidad en curso y deja de asignar unidades nuevas. Si tarda más de 22 segundos, la interfaz finaliza los procesos del trabajo. La acción **Liberar recursos** los finaliza inmediatamente. Windows Job Objects acotan ese cierre a los procesos de Mika. Los puntos de control ya confirmados quedan en SQLite. Al reabrir, Mika restaura los estados interrumpidos a la fase previa que puede repetir. Una instancia de la interfaz mantiene el bloqueo local de la base de datos.
+
+## Memoria narrativa y revisión
+
+Hy‑MT3 recibe el texto de la región, las líneas cercanas en orden de lectura, las coincidencias del glosario y, en los perfiles de mayor contexto, extractos de diálogos previos y notas confirmadas. Las notas pueden registrar personajes, apodos, pronombres, relaciones, voz, escenas, eventos y dudas. La página y el ID de región vinculan la nota con su evidencia. Las dudas se conservan para revisión humana. Las notas editoriales se introducen desde la interfaz. Mika guarda también extractos literales y declaraciones explícitas de nombre y pronombres. El índice FTS5 con trigramas permite recuperar referencias más antiguas en la misma obra, incluso fuera de las páginas cercanas.
+
+Cada resultado conserva el OCR, la traducción inicial, la versión publicada, el motor y la alternativa cuando existe. Las comprobaciones detectan casos como números perdidos, coincidencia con el original y posibles frases omitidas. El modo de máxima calidad puede volver a traducir las regiones señaladas y elegir una variante si reduce las alertas verificables. El revisor opcional Qwen3.5 se carga después de cerrar el traductor y acepta cambios solamente con una referencia literal válida. La interfaz marca las propuestas aceptadas para comprobación humana. Las ediciones guardan historial y se pueden incorporar al glosario. Las correcciones manuales permanecen al retraducir la página.
+
+## Presupuesto de recursos
+
+| Perfil | Hilos iniciales de GGUF | Contexto | Vecinas por lado | Objetivo inicial RAM / VRAM |
+|---|---:|---:|---:|---:|
+| Ligero | 2 | 768 tokens | 1 | 4900 / 1024 MiB |
+| Equilibrado | 3 | 1536 tokens | 1 | 4300 / 896 MiB |
+| Máxima calidad | 3 | 2048 tokens | 2 | 4300 / 896 MiB |
+| Nocturno | 5 | 2048 tokens | 2 | 4000 / 768 MiB |
+
+Los objetivos se usan para planificar la carga. El consumo real incluye cachés y asignaciones del sistema. Automático conserva el GGUF en Máxima calidad. En los otros perfiles puede usar OPUS‑MT para los dos pares prioritarios con un mínimo inicial de 2200 MiB disponibles. OPUS‑MT carga un par por vez. Para el GGUF, Automático favorece CPU por debajo de 5500 MiB disponibles y puede probar Vulkan con margen adicional. El trabajador conserva un modelo activo incluso cuando la RAM libre baja por su propia carga. La reserva inicial se verifica al abrir un motor. Vulkan ajusta su presupuesto con el valor de VRAM dedicada reportado por NVIDIA cuando está disponible.
+
+El proceso de trabajo usa prioridad inferior a la normal. El monitor mide los procesos propios y GPU a través de psutil y NVML, aplica histéresis ante presión y muestra las métricas no disponibles como tales. El RSS suma el conjunto residente de los procesos. Incluye memoria compartida y difiere del valor privado de un proceso. En este equipo, el disco se mide en bytes por segundo.
+
+## Datos y privacidad
+
+La biblioteca activa y las versiones archivadas se administran con transacciones de SQLite. Archivar guarda el estado y retira el trabajo de la cola. Traducir desde cero genera una ID nueva y páginas pendientes para las mismas referencias. La ficha de reparto confirmada se guarda en las opciones de cada obra. Los índices de diálogos y de observaciones se reconstruyen al restaurar una versión. La eliminación definitiva opera sobre una obra archivada y sus archivos de render administrados.
+
+`.data/studio.db` guarda rutas locales de fuentes, progreso, OCR, traducciones, notas y configuraciones. `.data/renders` contiene PNG publicados. Estos datos son privados. Para copiar el proyecto, cierra la aplicación, respalda `.data` y conserva acceso a las rutas originales. Los archivos originales no se sobrescriben al exportar. Los modelos y el entorno se pueden regenerar mediante los instaladores. `.gitignore` excluye datos del programa, binarios, modelos y la carpeta personal de pruebas que ya existía.
+
+El historial técnico de la cola guarda fechas y estados. Los diálogos se conservan en la base de datos y en las salidas locales. Las notificaciones de la bandeja muestran estados generales. Los modelos se cargan de archivos instalados y las peticiones al GGUF pasan por una conexión autenticada de loopback, con `--offline` activo. Las descargas de instalación no requieren imágenes ni documentos de la biblioteca.
+
+## Extensiones
+
+- Añade un motor detrás de la interfaz `translate(..., context, glossary)` y verifica sus pares de idioma, formatos de respuesta, límites y licencias antes de habilitarlo.
+- Mantén independientes los códigos de idioma del OCR y la traducción. Declara soporte al pasar pruebas reales de ambos componentes.
+- Para modificar SQLite, añade una migración versionada y conserva las correcciones manuales y las referencias a los resultados.
+- Para introducir reconstrucción neuronal o un revisor separado, mide el rendimiento con el traductor descargado y compara la calidad frente al recorrido actual.
+
+## Referencias para mejorar la traducción de manga
+
+- **BallonsTranslator** permite combinar detectores, OCR y composición. Su documentación incluye Koharu Layout HighRes para detección y máscaras y Manga OCR para japonés. Sirve como referencia para probar recuperación de globos y restauración sin cambiar el motor de traducción. [Documentación de BallonsTranslator](https://github.com/dmMaze/BallonsTranslator/blob/dev/README_EN.md)
+- **Manga Image Translator** ofrece un modo por lotes local y comparación entre su detector predeterminado y Comic Text Detector. El documento recomienda OCR de 48 píxeles para japonés y especifica qué traductores admiten contexto multipágina. [Documentación de Manga Image Translator](https://github.com/zyddnys/manga-image-translator#usage)
+- **Lumina** documenta contexto de página y continuidad entre capítulos. Para traducir utiliza un endpoint de IA configurable, con opciones locales compatibles como Ollama o LM Studio. [Documentación de Lumina](https://github.com/lumina-tl/lumina#translation)
+
+La comparación de calidad debe medir cobertura de globos, palabras no reconocidas, nombres, tratamientos, referentes y fidelidad de la traducción. La investigación publicada también evalúa la imagen y el contexto de páginas completas porque afectan a la interpretación del diálogo. [Context-Informed Machine Translation of Manga, COLING 2025](https://aclanthology.org/2025.coling-main.232/)

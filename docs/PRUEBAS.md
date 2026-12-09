@@ -1,0 +1,90 @@
+# Pruebas y resultados
+
+## Cómo repetir las pruebas
+
+Ejecuta estos comandos desde la carpeta del proyecto. Las pruebas generan y cierran sus propias obras y bases de datos temporales. Las pruebas de interfaz usan el backend `offscreen` de Qt para evitar abrir ventanas en el escritorio.
+
+```powershell
+.\DIAGNOSTICO.bat -VerifyModel
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -X utf8 -m tests.benchmark --backend marian --reserve-mib 2200
+.\.venv\Scripts\python.exe -X utf8 -m tests.benchmark --backend cpu --reserve-mib 3650
+.\.venv\Scripts\python.exe -X utf8 -m tests.benchmark --backend vulkan --reserve-mib 3650
+.\.venv\Scripts\python.exe -X utf8 -m tests.native_controls inference --backend vulkan
+.\.venv\Scripts\python.exe -X utf8 -m tests.native_controls rendering
+.\.venv\Scripts\python.exe -X utf8 -m tests.long_recovery --pages 18
+.\.venv\Scripts\python.exe -X utf8 -m tests.secondary_languages --reserve-mib 3400 --context-tokens 1024
+```
+
+Ejecuta una medición de traducción a la vez. `--reserve-mib` configura la reserva del banco de pruebas. La reserva efectiva también depende del tamaño del GGUF. El banco interrumpe bajo presión de RAM y registra datos antes y después de la ejecución. El procesamiento normal usa las reservas del perfil o tus ajustes.
+
+El 9 de diciembre pasaron 38 pruebas automatizadas. También se verificó el arranque `INICIAR.bat` en una instancia Qt fuera de pantalla y la creación de la base en una carpeta aislada. Se inspeccionó la comparación de páginas a 1180 × 830 y se comprobó la interacción del deslizador y de la vista doble.
+
+## Medición en Windows con el equipo en uso
+
+El PDF de prueba tiene dos páginas escaneadas sintéticas. Contiene un globo inglés de dos oraciones, un diálogo japonés horizontal y otro japonés vertical. Cada medición exitosa incluyó detección, OCR, traducción real, composición y reproducción del PDF exportado. Se comprobó que el archivo original conservó sus bytes. Los tiempos incluyen el arranque y el OCR. Son mediciones de una muestra corta realizada con cargas del equipo que variaron entre ejecuciones.
+
+| Motor | Tiempo para dos páginas | Pico RSS total de la prueba | RAM disponible antes / mínima / después | VRAM libre antes / mínima / después |
+|---|---:|---:|---:|---:|
+| OPUS-MT INT8 CPU | 10,25 s | 368 MiB | 4159 / 3673 / 4106 MiB | 2225 / 2228 / 2249 MiB |
+| Hy-MT3 1.8B Q4_K_M CPU | 29,66 s | 2145 MiB | 4021 / 2045 / 4445 MiB | 2284 / 2271 / 2271 MiB |
+| Hy-MT3 1.8B Q4_K_M Vulkan, GTX 1650 | 36,47 s | 1977 MiB | 4573 / 2696 / 4536 MiB | 2269 / 897 / 2273 MiB |
+| Hy-MT3 CPU, escaneo nativo y auditoría de red | 25,53 s | 2231 MiB | 5128 / 2974 / 5198 MiB | 2262 / 2261 / 2280 MiB |
+
+El RSS incluye el programa de medición, con 73 MiB de base. Los valores de RAM y VRAM libre son del sistema, por eso pueden variar por actividad ajena a la prueba. Los modos CPU no cargaron un modelo en GPU. En Vulkan, la primera página tardó 23,76 s y la segunda 11,52 s. En CPU, tardaron 15,53 s y 12,47 s. Estas dos páginas no bastan para estimar qué motor termina antes una obra larga. Las primeras pruebas de Vulkan, con menos RAM disponible, se interrumpieron y liberaron la VRAM.
+
+### Traducción y coherencia
+
+La primera prueba de OPUS‑MT omitió la segunda oración de `We found the key. Keep it safe.`. Se corrigió dividiendo oraciones completas y verificando que el motor entregue todas las partes. Tras la corrección, OPUS‑MT produjo «Encontramos la llave. Mantenlo a salvo.». La omisión se resolvió y quedó un error de concordancia. En CPU y Vulkan, Hy‑MT3 produjo «Encontramos la llave. Guárdala bien.» y tradujo `大事にしてね` como «Guárdala bien.» al disponer del contexto previo sobre la llave. OPUS‑MT tradujo ese último diálogo como «Cuídate.» al procesarlo por separado.
+
+El revisor opcional Qwen3.5 2B arrancó en 2,56 s y respondió tres veces en 10,38–18,86 s por región. Alcanzó aproximadamente 1952 MiB de RSS. La estructura se validó en las tres respuestas. Aceptó una traducción ya correcta, pasó por alto una omisión y dio evidencia contradictoria en un caso de género. Su integración es experimental y no borra las advertencias cuando el modelo propone conservar una traducción.
+
+### Reconstrucción sobre ilustraciones
+
+MI-GAN ejecutó un recorte de 512 × 512 píxeles en CPU. En una imagen sintética con textura, la operación conservó todos los píxeles fuera de la máscara de 2652 píxeles antes de colocar el texto nuevo. Dentro de esa máscara, el error absoluto medio frente al fondo limpio bajó de 108,45 a 25,83. La operación completa tomó 3,22 s y alcanzó 359 MiB de RSS. Otra prueba verificó que una máscara ambigua deja la ilustración intacta. La comprobación manual sigue siendo parte de este modo.
+
+El OCR recuperó las frases exactas y etiquetó los ocho idiomas secundarios en una página mixta, además de reconocer cada uno en selección manual. En la prueba de traducción separada, Hy‑MT3 produjo español y conservó el nombre y la cantidad en los ocho casos. Seis pasaron todos los indicadores de la prueba. Coreano redujo «cerrar con llave» a «cerrar». Chino tradicional añadió «autobús» a una referencia que solo decía «boletos» y suavizó una instrucción. La ejecución de los ocho diálogos duró 44,44 s, con 4,42–5,91 s por diálogo y un pico de 1852 MiB de RSS para el servidor. Estas muestras cubren un diálogo por idioma, con resultados de calidad variable. Los destinos distintos de español se ofrecen como experimentales.
+
+### Pausa y red
+
+La prueba pidió pausa durante una petición de inferencia real en Vulkan. Mika confirmó el diálogo, cerró el servidor de inferencia y guardó la página en fase `translated`. Tras cerrar quedaron 2269 MiB de VRAM libre, frente a los 2277 MiB iniciales. Tras reanudar, Mika compuso la página en 1,22 s y reutilizó la misma traducción, sin lanzar otra inferencia. En otra prueba, la pausa se solicitó dentro del recorrido real de enmascarado. La página confirmó su PNG y retomó el estado terminado tras reabrir el trabajo.
+
+Una ejecución completa de OPUS‑MT duró 7,70 s con conexiones externas bloqueadas en Python. Se tomaron ocho muestras de las conexiones de sus procesos. Una ejecución de Hy‑MT3 CPU con el mismo método registró 27 muestras. En ambas se observaron únicamente conexiones locales o ausencia de conexiones. La conexión de las demás aplicaciones de Windows siguió disponible.
+
+En una prueba adicional se interrumpió bruscamente el trabajador tras publicar la primera página de una obra sintética de 18 páginas y tres capítulos. Tras reabrir SQLite, la obra quedó en pausa y se reanudó. Conservó la ruta y el SHA‑256 del primer PNG y exportó un PDF de 18 páginas. El recorrido completo tomó 34,09 s con OPUS‑MT.
+
+## Cobertura del proyecto
+
+| Área | Evidencia disponible | Alcance pendiente |
+|---|---|---|
+| Importar PDF, imágenes, carpetas, ZIP y CBZ | PDF de una página y de varias, archivos de imagen, orden natural, ZIP/CBZ y archivos dañados en `test_imaging.py`. Prueba con la ventana Qt y el selector interno en `test_studio.py`. | Compatibilidad CBR y prueba con una obra larga aportada por el usuario. |
+| Reconocer inglés, japonés e idiomas secundarios | Comparación con textos exactos, incluidos japonés vertical y horizontal y los ocho idiomas adicionales en modo manual y mixto. | Tipografía estilizada, furigana, onomatopeyas y variaciones de los ocho idiomas en obras reales. |
+| Traducción local y contexto | Dos recorridos completos con Hy‑MT3 y uno con OPUS‑MT. Caso de referencia entre páginas. Pruebas de glosario y de preservación de oraciones. | Evaluación comparativa con diálogos más extensos, género, voz, terminología y pronombres difíciles. |
+| Edición gráfica | Globos y cuadros, máscara localizada, dimensiones, texto omitido, texto largo y fondo dudoso. MI-GAN en textura sintética y conservación exacta fuera de máscara. | Reconstrucción y maquetación de calidad editorial en variedad de obras. |
+| Avance y revisión en la interfaz | Qt fuera de pantalla, importación, página original y traducida, navegación y exportación de resultados confirmados. | Evaluación visual prolongada y pruebas de interacción en varios tamaños de pantalla. |
+| Pausa, cierre e interrupción | Pausa de OCR, inferencia real Vulkan y enmascarado, liberación del servidor y reanudación desde sus puntos de control. Cierre normal y abrupto de árboles sintéticos de Windows. | Interrupciones y recuperación con colas reales de varias horas. |
+| Protección de datos | Original íntegro tras exportar. Rechazo de destino igual a un original o a la base de datos. Detección de cambios en la fuente. Combinación de correcciones con puntos de control recientes. Reanudación tras interrupción de 18 páginas. | Prueba prolongada de recuperación y respaldo de varios proyectos simultáneos. |
+| Local y sin API de pago | Pesos verificados e instalados localmente. OCR probado con conexiones de Python bloqueadas. El banco de traducción restringe las conexiones de Python a loopback y observa las conexiones de procesos propios. | Prueba con una desconexión física o del sistema, que afectaría a las demás aplicaciones del equipo. |
+| Arranque, diagnóstico y reparación | `INICIAR.bat` abrió Qt fuera de pantalla con base de datos aislada. `INSTALAR.bat` y diagnóstico pasaron. La reparación se probó con datos de proyecto sintéticos preservados. | Pruebas de instalación limpia en más equipos Windows. |
+
+Consulta [Arquitectura](ARQUITECTURA.md) para el alcance de cada fase y [Avance](../PROGRESO.md) para el trabajo pendiente.
+
+## Corrección de una pausa y del ajuste en un globo vertical
+
+La consulta de solo lectura mostró seis regiones traducidas con OPUS-MT en la primera página, pese al perfil de máxima calidad, y una pausa posterior al solicitar GGUF. La segunda página empezaba con un recorte de dos caracteres, idioma sin determinar y confianza de 47,35 %. La corrección conserva ese recorte para revisión y mantiene el motor ya cargado al procesar los demás diálogos.
+
+En una copia local, Hy-MT3 CPU retradujo las seis regiones de la primera página y el diálogo de comprobación en la segunda. El ensayo tardó 40,11 s, usó una sola instancia del motor y siguió trabajando con 4299 MiB libres tras la carga. Se comprobó que ni el PDF ni el PNG previo cambiaran. El contexto ya no reutiliza como evidencia una traducción ligera o marcada para revisión.
+
+Tras estas correcciones pasaron 55 pruebas automatizadas, incluidas la reutilización del motor, el OCR dudoso, la recomposición de una página pausada, el tratamiento de nombres ambiguos y la limpieza de halos en un globo blanco.
+
+La rotulación anterior se limitaba a un rectángulo OCR de 202 × 532 píxeles. La nueva detectó el cuerpo del globo y usó Comic Neue Bold. Con el mismo texto, el tamaño nominal subió de 41 a 60 píxeles. El ensayo comparó los píxeles fuera del globo y verificó que permanecieran iguales. Los archivos de comparación se guardan localmente en datos privados y quedan fuera de la documentación del repositorio.
+
+## Reinicio de una obra, cobertura y coherencia de personajes
+
+La ejecución guardada procesó 74 páginas en 10 min 17 s. Registró 699 traducciones de Hy‑MT3, dejó 70 páginas para revisión y cuatro como completadas. El análisis de solo lectura detectó 14 apariciones de «luz» en traducciones con `光` en el OCR y 11 apariciones de «señor Kuroda». La primera página tenía un solo recorte guardado. Con esa detección, el nuevo control de cobertura avisó de cuatro posibles globos omitidos. La comprobación de un resultado con pocos recortes tiene alcance geométrico y puede pasar por alto otros tipos de globo.
+
+Se reinició una copia local de las páginas 1, 3 y 5 con la ficha de Kuroda confirmada. La prueba tomó 268,48 s en CPU, volvió a detectar seis regiones en la página 1 y once en cada una de las otras dos, y produjo 28 traducciones. La primera página recuperó «Ve a declararte a Kuroda ahora mismo.». La quinta produjo «Kuroda está ahí, ¿verdad?» y «No le hables a Kuroda…». Las tres páginas conservaron advertencias que requieren comprobación, incluidas las de OCR, composición o fidelidad. Se verificó el SHA‑256 del original antes y después.
+
+En el diálogo de la página 3 el primer ensayo aplicó «señorita» y asignó mal la acción de venir. Tras corregir la interpretación de esa construcción, una prueba adicional de Hy‑MT3 en CPU obtuvo «Que la señorita Kuroda venga a leer manga como antes…» y «Que la señorita Aoki venga pronto mañana.». También verificó que «Ha llegado Yamada.» conserva un tratamiento neutro y que «Se ve la luz del túnel.» mantiene el sentido literal. El ensayo tardó 17,33 s. El diagnóstico sobre el OCR guardado confirmó que las fichas y las reglas identifican `光` como personaje en los 14 casos candidatos, sin ejecutar inferencia en todas esas páginas.
+
+La batería de 63 pruebas cubre el reinicio con un identificador nuevo, la conservación del historial archivado, el vaciado de varias obras en una transacción, la reimportación limpia, la restauración y la eliminación limitada a los archivos internos. Incluye pruebas de nombres distintos, un término común que coincide con una grafía de personaje y el control de cobertura de OCR. La muestra real abarca tres páginas y la validación completa de la nueva traducción de las 74 páginas queda pendiente.

@@ -1,0 +1,1619 @@
+"""Local page loading, OCR, and non-destructive rendering."""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import unicodedata
+import zipfile
+from contextlib import closing
+from dataclasses import dataclass
+from functools import lru_cache
+from itertools import islice
+from pathlib import Path, PurePosixPath
+from threading import Lock
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+
+IMAGE_SUFFIXES = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
+ARCHIVE_SUFFIXES = {".cbz", ".zip"}
+MAX_PAGES = 10_000
+MAX_ARCHIVE_ENTRIES = 4 * MAX_PAGES
+MAX_ARCHIVE_BYTES = 16 * 1024**3
+MAX_IMAGE_BYTES = 128 * 1024**2
+MAX_PIXELS = 24_000_000
+MAX_OCR_SIDE = 2000
+_PDF_LOCK = Lock()
+_OCR_LOCK = Lock()
+
+_OCR_ASSETS = {
+    "Det": ("PP-OCRv6_det_small.onnx", "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"),
+    "Rec": ("PP-OCRv6_rec_small.onnx", "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"),
+    "Cls": ("ch_ppocr_mobile_v2.0_cls_mobile.onnx", "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"),
+}
+_EXTENDED_OCR_DIR = Path(__file__).resolve().parents[1] / "models" / "ocr"
+_MI_GAN_PATH = Path(__file__).resolve().parents[1] / "models" / "inpaint" / "migan_pipeline_v2.onnx"
+_MI_GAN_HASH = "6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b"
+_COMIC_FONT_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+_EXTENDED_RECOGNIZERS = {
+    "ko": ("korean", "korean_PP-OCRv5_rec_mobile.onnx", "cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b"),
+    "ru": ("cyrillic", "cyrillic_PP-OCRv5_rec_mobile.onnx", "90f761b4bfcce0c8c561c0cb5c887b0971d3ec01c32164bdf7374a35b0982711"),
+}
+_HAN_DICTIONARIES = {
+    "STCharacters.txt": "ed1d268e0ad028511dcf5b0089faed0a980ad332449ec11d481ceefde6879f41",
+    "TSCharacters.txt": "6b5a0a799bea2bb22c001f635eaa3fc2904310f0c08addbff275477a80ecf09a",
+}
+_KOREAN = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
+_CYRILLIC = re.compile(r"[\u0400-\u04ff]")
+_HAN = re.compile(r"[\u3400-\u9fff]")
+_KANA = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]")
+_CJK_GLYPH = re.compile(r"[\u3041-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
+_CJK_OPEN = frozenset("（([｛{〔〈《「『【〖“‘")
+_CJK_CLOSE = frozenset("）)]｝}〕〉》」』】〗”’、。，．！？：；…ーぁぃぅぇぉっゃゅょァィゥェォッャュョ,.!?:;%")
+_WINDOWS_FONTS = {
+    "ja": ("YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"),
+    "zh": ("msyh.ttc", "simsun.ttc", "msjh.ttc"),
+    "zh-tr": ("msjh.ttc", "mingliu.ttc", "msyh.ttc"),
+    "ko": ("malgun.ttf", "gulim.ttc", "batang.ttc"),
+    "ru": ("segoeui.ttf", "arial.ttf"),
+}
+
+_WINDOWS_LANGUAGE_TAGS = {
+    "en": "en-US", "es": "es-MX", "ja": "ja-JP", "ko": "ko-KR", "zh": "zh-CN",
+    "zh-cn": "zh-CN", "zh-tw": "zh-TW", "zh-tr": "zh-TW", "zh-hant": "zh-TW",
+    "fr": "fr-FR", "de": "de-DE", "pt": "pt-BR", "it": "it-IT", "ru": "ru-RU",
+}
+
+_WINDOWS_OCR_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapPixelFormat, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapAlphaMode, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.DataWriter, Windows.Storage.Streams, ContentType=WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and $_.GetParameters().Count -eq 1 `
+        -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+} | Select-Object -First 1
+function AwaitOperation($operation, $outputType) {
+    $task = $asTask.MakeGenericMethod($outputType).Invoke($null, @($operation))
+    $task.Wait()
+    return $task.Result
+}
+$engines = @{}
+$results = @(foreach ($inputCrop in (ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()))) {
+    if (-not $engines.ContainsKey($inputCrop.lang)) {
+        $language = [Windows.Globalization.Language]::new($inputCrop.lang)
+        $engines[$inputCrop.lang] = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($language)
+    }
+    $engine = $engines[$inputCrop.lang]
+    if ($null -eq $engine) {
+        @{ id = $inputCrop.id; status = 'language_unavailable'; text = '' }
+        continue
+    }
+    $memory = [Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
+    $writer = [Windows.Storage.Streams.DataWriter]::new($memory)
+    $bitmap = $null
+    try {
+        $writer.WriteBytes([Convert]::FromBase64String($inputCrop.png))
+        $null = AwaitOperation ($writer.StoreAsync()) ([uint32])
+        $null = AwaitOperation ($writer.FlushAsync()) ([bool])
+        $null = $writer.DetachStream()
+        $memory.Seek(0)
+        $decoder = AwaitOperation ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($memory)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $bitmap = AwaitOperation ($decoder.GetSoftwareBitmapAsync([Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8, [Windows.Graphics.Imaging.BitmapAlphaMode]::Ignore)) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $ocr = AwaitOperation ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+        @{ id = $inputCrop.id; status = 'recognized'; text = (@($ocr.Lines | ForEach-Object { $_.Text }) -join "`n") }
+    } finally {
+        if ($null -ne $bitmap) { $bitmap.Dispose() }
+        $writer.Dispose()
+        $memory.Dispose()
+    }
+})
+[Console]::Write((ConvertTo-Json -InputObject $results -Compress))
+"""
+
+Box = tuple[int, int, int, int]
+
+
+def _natural_key(name: str) -> tuple[str, ...]:
+    return tuple(part.zfill(20) if i % 2 else part.casefold() for i, part in enumerate(re.split(r"([0-9]+)", name)))
+
+
+def _page_refs(refs: list[str]) -> list[str]:
+    if not refs:
+        raise ValueError("La fuente no contiene páginas compatibles.")
+    if len(refs) > MAX_PAGES:
+        raise ValueError(f"La fuente supera el límite de {MAX_PAGES:,} páginas.")
+    return refs
+
+
+def _relative_ref(ref: str) -> PurePosixPath:
+    relative = PurePosixPath(ref)
+    if not relative.parts or "\\" in ref or ":" in ref or relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("La referencia de página contiene una ruta no válida.")
+    return relative
+
+
+def _archive_pages(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
+    entries = archive.infolist()
+    if len(entries) > MAX_ARCHIVE_ENTRIES:
+        raise ValueError("El archivo comprimido contiene demasiadas entradas.")
+
+    pages = {}
+    names = set()
+    total = 0
+    for member in entries:
+        if member.is_dir():
+            continue
+        relative = _relative_ref(member.filename)
+        if relative.suffix.lower() not in IMAGE_SUFFIXES or any(part.startswith(".") for part in relative.parts):
+            continue
+        mode = stat.S_IFMT(member.external_attr >> 16)
+        if mode not in (0, stat.S_IFREG) or member.flag_bits & 1:
+            raise ValueError("El archivo contiene una página cifrada o un enlace.")
+        if member.file_size > MAX_IMAGE_BYTES or (member.file_size > 8 * 1024**2 and member.file_size > 1000 * member.compress_size):
+            raise ValueError("Una página del archivo supera el tamaño permitido.")
+        total += member.file_size
+        if total > MAX_ARCHIVE_BYTES:
+            raise ValueError("El tamaño descomprimido de la obra supera el límite permitido.")
+        normalized = relative.as_posix().casefold()
+        if normalized in names:
+            raise ValueError("El archivo comprimido contiene nombres de página duplicados.")
+        names.add(normalized)
+        pages[member.filename] = member
+    return pages
+
+
+def _is_reparse_point(path: Path) -> bool:
+    metadata = path.lstat()
+    return stat.S_ISLNK(metadata.st_mode) or bool(
+        getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def inspect_source(path: Path) -> list[str]:
+    """Return ordered references without decoding the whole book."""
+    path = Path(path)
+    if path.is_dir():
+        refs = []
+        for root, dirs, files in os.walk(path, followlinks=False):
+            folder = Path(root)
+            dirs[:] = [name for name in dirs if not name.startswith(".") and not _is_reparse_point(folder / name)]
+            for filename in files:
+                candidate = folder / filename
+                if candidate.suffix.lower() in IMAGE_SUFFIXES and not filename.startswith(".") and not _is_reparse_point(candidate):
+                    refs.append(candidate.relative_to(path).as_posix())
+                    if len(refs) > MAX_PAGES:
+                        raise ValueError(f"La carpeta supera el límite de {MAX_PAGES:,} páginas.")
+        return _page_refs(sorted(refs, key=_natural_key))
+    if not path.is_file():
+        raise FileNotFoundError("No se encontró la fuente de la obra.")
+
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        import pypdfium2 as pdfium
+
+        with _PDF_LOCK, closing(pdfium.PdfDocument(path)) as document:
+            count = len(document)
+            if count > MAX_PAGES:
+                raise ValueError(f"El PDF supera el límite de {MAX_PAGES:,} páginas.")
+            return _page_refs([str(index) for index in range(count)])
+    if suffix in ARCHIVE_SUFFIXES:
+        with zipfile.ZipFile(path) as archive:
+            return _page_refs(sorted(_archive_pages(archive), key=_natural_key))
+    if suffix in IMAGE_SUFFIXES:
+        if path.stat().st_size > MAX_IMAGE_BYTES:
+            raise ValueError("La imagen supera el tamaño de archivo permitido.")
+        with Image.open(path) as image:
+            _check_dimensions(*image.size)
+            frames = getattr(image, "n_frames", 1) if suffix in {".tiff", ".tif"} else 1
+        if frames > MAX_PAGES:
+            raise ValueError(f"El TIFF supera el límite de {MAX_PAGES:,} páginas.")
+        return _page_refs([str(index) for index in range(frames)])
+    raise ValueError("Formato de entrada no compatible.")
+
+
+def chapter_names(path: Path, refs: list[str]) -> list[str]:
+    if path.is_dir() or path.suffix.lower() in ARCHIVE_SUFFIXES:
+        return [PurePosixPath(ref).parent.name[:120] for ref in refs]
+    if path.suffix.lower() != '.pdf':
+        return [''] * len(refs)
+    import pypdfium2 as pdfium
+    from bisect import bisect_right
+
+    levels = {0: {}, 1: {}}
+    with _PDF_LOCK, closing(pdfium.PdfDocument(path)) as document:
+        for bookmark in islice(document.get_toc(max_depth=2), MAX_PAGES):
+            try:
+                destination = bookmark.get_dest()
+                index = destination.get_index() if destination else None
+                if index is None or not 0 <= index < len(document):
+                    continue
+                title = ' '.join(bookmark.get_title().split())[:120]
+                if title:
+                    levels[bookmark.level].setdefault(index, title)
+            except (ValueError, RuntimeError, UnicodeError):
+                continue
+    chapters = levels[0] if len(levels[0]) > 1 or not levels[1] else levels[0] | levels[1]
+    starts = sorted(chapters)
+    selected = [bisect_right(starts, _ref_index(ref)) - 1 for ref in refs]
+    return [chapters[starts[index]] if index >= 0 else '' for index in selected]
+
+
+def _check_dimensions(width: int, height: int) -> None:
+    if width < 1 or height < 1 or width * height > MAX_PIXELS:
+        raise ValueError("Las dimensiones de la página superan el límite permitido.")
+
+
+def _decode_image(source, frame: int = 0, fit: tuple[int, int] | None = None) -> Image.Image:
+    with Image.open(source) as raw:
+        raw.seek(frame)
+        _check_dimensions(*raw.size)
+        if fit and raw.format == "JPEG":
+            raw.draft("RGB", (max(fit), max(fit)))
+        image = ImageOps.exif_transpose(raw)
+        if fit:
+            image.thumbnail(fit, Image.Resampling.LANCZOS, reducing_gap=2)
+        if "A" in image.getbands() or "transparency" in image.info:
+            alpha = image.convert("RGBA")
+            white = Image.new("RGB", alpha.size, "white")
+            white.paste(alpha, mask=alpha.getchannel("A"))
+            return white
+        return image.convert("RGB")
+
+
+def _ref_index(ref: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,6}", ref):
+        raise ValueError("Índice de página no válido.")
+    return int(ref)
+
+
+def _extract_pdf_scan(page) -> Image.Image | None:
+    import pypdfium2 as pdfium
+    from pypdfium2 import raw
+
+    if (page.get_rotation() != 0 or raw.FPDFPage_GetAnnotCount(page) != 0
+            or raw.FPDFPage_CountObjects(page) != 1 or raw.FPDFPage_HasTransparency(page)):
+        return None
+    try:
+        source = next(page.get_objects(max_depth=0), None)
+        if not isinstance(source, pdfium.PdfImage):
+            return None
+        active = raw.FPDF_BOOL()
+        if (not raw.FPDFPageObj_GetIsActive(source, ctypes.byref(active)) or not active.value
+                or raw.FPDFPageObj_CountMarks(source) != 0 or raw.FPDFPageObj_HasTransparency(source)):
+            return None
+        clip = raw.FPDFPageObj_GetClipPath(source)
+        if not clip or raw.FPDFClipPath_CountPaths(clip) != -1:
+            return None
+
+        a, b, c, d, e, f = source.get_matrix().get()
+        x0, y0, x1, y1 = page.get_bbox()
+        if a <= 0 or d <= 0 or b != 0 or c != 0:
+            return None
+        if any(not math.isclose(actual, expected, rel_tol=0, abs_tol=0.001)
+               for actual, expected in zip((e, f, e + a, f + d), (x0, y0, x1, y1))):
+            return None
+        px_w, px_h = source.get_px_size()
+        _check_dimensions(px_w, px_h)
+        if not math.isclose(px_w / px_h, a / d, rel_tol=0.002):
+            return None
+        if not set(source.get_filters()) <= {"DCTDecode", "FlateDecode"}:
+            return None
+
+        # Unlike the unrendered bitmap or raw stream, this includes PDF image
+        # masks and decoding rules. Only use it if the native image is opaque.
+        with closing(source.get_bitmap(render=True)) as bitmap:
+            if (bitmap.width, bitmap.height) != (px_w, px_h):
+                return None
+            # All borrowed images end inside this block. The RGB conversion
+            # returned to the caller has independent PIL-owned storage.
+            bitmap.warn_on_close = False
+            with bitmap.to_pil() as image:
+                if "A" not in image.getbands() or image.getchannel("A").getextrema() != (255, 255):
+                    return None
+                return image.convert("RGB")
+    except (pdfium.PdfiumError, ValueError, OverflowError):
+        return None
+
+
+def _render_pdf(path: Path, ref: str, fit: tuple[int, int] | None = None, *, native_scan: bool = True) -> Image.Image:
+    import pypdfium2 as pdfium
+
+    index = _ref_index(ref)
+    with _PDF_LOCK, closing(pdfium.PdfDocument(path)) as document:
+        with closing(document[index]) as page:
+            width, height = page.get_size()
+            if not math.isfinite(width * height) or min(width, height) <= 0:
+                raise ValueError("La página del PDF tiene dimensiones inválidas.")
+            if fit is None and native_scan:
+                scan = _extract_pdf_scan(page)
+                if scan is not None:
+                    return scan
+            scale = min(2.8, 4000 / max(width, height))
+            if fit:
+                scale = min(scale, fit[0] / width, fit[1] / height)
+            _check_dimensions(math.ceil(width * scale), math.ceil(height * scale))
+            with closing(page.render(scale=scale, fill_color=(255, 255, 255, 255), draw_annots=True, may_draw_forms=False)) as bitmap:
+                image = bitmap.to_pil().convert("RGB")
+                if fit:
+                    image.thumbnail(fit, Image.Resampling.LANCZOS)
+                return image
+
+
+def _read_page(path: Path, ref: str, fit: tuple[int, int] | None = None, *, native_scan: bool = True) -> Image.Image:
+    path = Path(path)
+    if path.is_dir():
+        root = path.resolve()
+        child = root.joinpath(*_relative_ref(ref).parts).resolve(strict=True)
+        if not child.is_relative_to(root) or child.suffix.lower() not in IMAGE_SUFFIXES:
+            raise ValueError("La imagen seleccionada no pertenece a la carpeta de la obra.")
+        if child.stat().st_size > MAX_IMAGE_BYTES:
+            raise ValueError("La imagen supera el tamaño de archivo permitido.")
+        return _decode_image(child, fit=fit)
+
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        return _render_pdf(path, ref, fit, native_scan=native_scan)
+    if suffix in ARCHIVE_SUFFIXES:
+        _relative_ref(ref)
+        with zipfile.ZipFile(path) as archive:
+            member = _archive_pages(archive).get(ref)
+            if member is None:
+                raise ValueError("La página ya no existe en el archivo comprimido.")
+            with archive.open(member) as source:
+                return _decode_image(source, fit=fit)
+    if suffix in IMAGE_SUFFIXES:
+        if path.stat().st_size > MAX_IMAGE_BYTES:
+            raise ValueError("La imagen supera el tamaño de archivo permitido.")
+        return _decode_image(path, _ref_index(ref), fit)
+    raise ValueError("Formato de entrada no compatible.")
+
+
+def load_page(path: Path, ref: str, *, native_scan: bool = True) -> Image.Image:
+    """Decode one page in RGB, without extracting archive members to disk."""
+    return _read_page(path, ref, native_scan=native_scan)
+
+
+def make_thumbnail(path: Path, ref: str, max_width: int = 62, max_height: int = 84) -> Image.Image:
+    """Read a small RGB preview and use reduced-size PDF or JPEG decoding."""
+    if not 1 <= max_width <= 1024 or not 1 <= max_height <= 1024:
+        raise ValueError("Las dimensiones de la miniatura no son válidas.")
+    return _read_page(path, ref, (max_width, max_height))
+
+
+@lru_cache(maxsize=3)
+def _ocr_engine(language: str = ""):
+    import rapidocr
+    from rapidocr.utils.process_img import map_boxes_to_original
+
+    class PageOCR(rapidocr.RapidOCR):
+        def build_final_output(self, ori_img, det_res, cls_res, rec_res, cropped_img_list, op_record):
+            # RapidOCR's standard output discards detections with empty text.
+            # Keep those polygons so the editor can present them for review.
+            boxes = det_res.boxes
+            if boxes is not None:
+                boxes = map_boxes_to_original(boxes, op_record, *ori_img.shape[:2])
+            return boxes, rec_res.txts, rec_res.scores
+
+    params = {
+        "Global.text_score": 0.0,
+        "Global.log_level": "error",
+        "Global.max_side_len": MAX_OCR_SIDE,
+        "Det.limit_side_len": 960,
+        "Det.limit_type": "max",
+        "EngineConfig.onnxruntime.intra_op_num_threads": min(2, os.cpu_count() or 1),
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+        "EngineConfig.onnxruntime.use_cuda": False,
+        "EngineConfig.onnxruntime.use_dml": False,
+        "EngineConfig.onnxruntime.enable_cpu_mem_arena": False,
+        "Rec.rec_batch_num": 3,
+    }
+    model_dir = Path(rapidocr.__file__).parent / "models"
+    assets = {stage: (model_dir / filename, checksum) for stage, (filename, checksum) in _OCR_ASSETS.items()}
+    if language in _EXTENDED_RECOGNIZERS:
+        recognizer_name, filename, checksum = _EXTENDED_RECOGNIZERS[language]
+        assets["Rec"] = (_EXTENDED_OCR_DIR / filename, checksum)
+        params.update({"Rec.lang_type": recognizer_name, "Rec.ocr_version": rapidocr.OCRVersion.PPOCRV5,
+                       "Rec.model_type": rapidocr.ModelType.MOBILE})
+    for stage, (model, checksum) in assets.items():
+        if not model.is_file():
+            raise RuntimeError("Falta un modelo OCR local. Ejecuta REPARAR.bat.")
+        if _sha256(model) != checksum:
+            raise RuntimeError("Un modelo OCR local está dañado. Ejecuta REPARAR.bat.")
+        params[f"{stage}.model_path"] = str(model)
+    cv2.setNumThreads(min(2, os.cpu_count() or 1))
+    return PageOCR(params=params)
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _manual_language(language: str) -> str:
+    return "" if language.lower() in {"auto", "automatico", "automático"} else language
+
+
+def _script_language(text: str) -> str:
+    if _KANA.search(text):
+        return "ja"
+    if _KOREAN.search(text):
+        return "ko"
+    if _CYRILLIC.search(text):
+        return "ru"
+    if _HAN.search(text):
+        return "han"
+    return "latin" if re.search(r"[a-zA-Z]", text) else "unknown"
+
+
+@lru_cache(maxsize=1)
+def _language_identifier():
+    try:
+        from py3langid.langid import MODEL_FILE, LanguageIdentifier
+    except ImportError:
+        return None
+    identifier = LanguageIdentifier.from_model_file(MODEL_FILE, norm_probs=True)
+    identifier.set_languages(["en", "es", "fr", "pt", "it", "de", "ja", "zh", "ko", "ru"])
+    return identifier
+
+
+@lru_cache(maxsize=1)
+def _han_variants() -> tuple[set[str], set[str]]:
+    variants = []
+    for name, checksum in _HAN_DICTIONARIES.items():
+        path = _EXTENDED_OCR_DIR / name
+        if not path.is_file() or _sha256(path) != checksum:
+            return set(), set()
+        with path.open(encoding="utf-8") as stream:
+            variants.append({line.split("\t", 1)[0] for line in stream if "\t" in line})
+    simplified, traditional = variants
+    return simplified - traditional, traditional - simplified
+
+
+def _language(text: str, manual: str, rtl: bool) -> str:
+    if manual:
+        return manual
+    script = _script_language(text)
+    if script not in {"latin", "han"}:
+        return script
+
+    identifier = _language_identifier()
+    tag, certainty = identifier.classify(text[:1024]) if identifier is not None else ("unknown", 0)
+    if script == "latin":
+        if tag in {"en", "es", "fr", "pt", "it", "de"} and certainty >= 0.78:
+            return tag
+        return "en" if identifier is None else "unknown"
+
+    if (tag == "ja" and certainty >= 0.85) or (rtl and (tag != "zh" or certainty < 0.85)):
+        return "ja"
+    simplified, traditional = _han_variants()
+    simple_matches = len(set(text) & simplified)
+    traditional_matches = len(set(text) & traditional)
+    return "zh-TR" if traditional_matches >= 2 and traditional_matches > simple_matches else "zh"
+
+
+def _recover_extra_scripts(pixels, boxes, strings, scores):
+    """Use the small optional recognizers only on poor primary reads."""
+    from rapidocr.utils.process_img import get_rotate_crop_image
+
+    strings = list(strings) if strings is not None else []
+    scores = list(scores) if scores is not None else []
+    strings.extend([""] * (len(boxes) - len(strings)))
+    scores.extend([0.0] * (len(boxes) - len(scores)))
+    pending = [index for index, (text, confidence) in enumerate(zip(strings, scores))
+               if not any(char.isalpha() for char in text) or confidence < 0.70][:12]
+    refinements = {}
+    if not pending:
+        return strings, scores, refinements
+
+    available = [tag for tag, details in _EXTENDED_RECOGNIZERS.items() if (_EXTENDED_OCR_DIR / details[1]).is_file()]
+    if not available:
+        return strings, scores, refinements
+    pending = [index for index in pending if boxes[index].shape == (4, 2) and np.isfinite(boxes[index]).all()
+               and 3 <= np.ptp(boxes[index], axis=0).min() <= 240]
+    if not pending:
+        return strings, scores, refinements
+    crops = []
+    for index in pending:
+        points = np.array(boxes[index], dtype=np.float32, copy=True)
+        crop = get_rotate_crop_image(pixels, points)
+        height, width = crop.shape[:2]
+        if max(height, width) > 1440:
+            factor = 1440 / max(height, width)
+            crop = cv2.resize(crop, (max(1, round(width * factor)), max(1, round(height * factor))), interpolation=cv2.INTER_AREA)
+        crops.append(crop)
+    for language in available:
+        try:
+            result = _ocr_engine(language).recognize_txt(crops)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        pattern = _KOREAN if language == "ko" else _CYRILLIC
+        for index, text, confidence in zip(pending, result.txts, result.scores):
+            matched = len(pattern.findall(text))
+            if matched < max(3, 0.70 * sum(char.isalpha() for char in text)) or confidence < 0.88:
+                continue
+            prior = strings[index]
+            if index in refinements or (sum(char.isalpha() for char in prior) >= 3 and confidence < scores[index] + 0.16):
+                continue
+            refinements[index] = (language, prior)
+            strings[index], scores[index] = text, confidence
+    return strings, scores, refinements
+
+
+def _box_for(points: np.ndarray, width: int, height: int) -> Box:
+    minimum = np.floor(points.min(axis=0)).astype(int)
+    maximum = np.ceil(points.max(axis=0)).astype(int) + 1
+    return max(0, int(minimum[0])), max(0, int(minimum[1])), min(width, int(maximum[0])), min(height, int(maximum[1]))
+
+
+def _union(boxes) -> Box:
+    return min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), max(box[3] for box in boxes)
+
+
+@dataclass
+class _Line:
+    box: Box
+    polygon: list[list[int]]
+    text: str
+    confidence: float | None
+    language: str
+    vertical: bool
+    first_pass: str | None = None
+    engine: str = "PP-OCRv6"
+
+
+def _neighbors(first: _Line, second: _Line, gray: np.ndarray) -> bool:
+    same_language = first.language == second.language or {first.language, second.language} == {"han", "ja"}
+    if first.vertical != second.vertical or not same_language:
+        return False
+    near_axis, along_axis = (0, 1) if first.vertical else (1, 0)
+    a, b = sorted((first.box, second.box), key=lambda box: box[near_axis])
+    size_a = a[near_axis + 2] - a[near_axis]
+    size_b = b[near_axis + 2] - b[near_axis]
+    gap = b[near_axis] - a[near_axis + 2]
+    if gap > max(5, min(size_a, size_b) * 0.75) or max(size_a, size_b) > 2 * min(size_a, size_b):
+        return False
+    if b[near_axis] + b[near_axis + 2] <= a[near_axis] + a[near_axis + 2] + min(size_a, size_b) / 2:
+        return False
+
+    start = max(a[along_axis], b[along_axis])
+    end = min(a[along_axis + 2], b[along_axis + 2])
+    short = min(a[along_axis + 2] - a[along_axis], b[along_axis + 2] - b[along_axis])
+    if end - start < 0.4 * short:
+        return False
+    if gap <= 1:
+        return True
+    bridge = gray[start:end, a[2]:b[0]] if first.vertical else gray[a[3]:b[1], start:end]
+    return float(np.mean(bridge > 200)) >= 0.8
+
+
+def _group_lines(lines: list[_Line], gray: np.ndarray) -> list[list[_Line]]:
+    remaining = list(lines)
+    groups = []
+    while remaining:
+        group = [remaining.pop(0)]
+        for line in group:
+            separate = []
+            for other in remaining:
+                if _neighbors(line, other, gray):
+                    group.append(other)
+                else:
+                    separate.append(other)
+            remaining = separate
+        if group[0].vertical:
+            group.sort(key=lambda item: (-item.box[2], item.box[1]))
+        else:
+            group.sort(key=lambda item: (item.box[1], item.box[0]))
+        groups.append(group)
+    return groups
+
+
+def _reading_order(groups: list[list[_Line]], rtl: bool) -> list[list[_Line]]:
+    return _order_rows([(_union([line.box for line in group]), group) for group in groups], rtl)
+
+
+def _order_rows(items: list, rtl: bool) -> list:
+    ordered = list(items)
+    ordered.sort(key=lambda item: (item[0][1], item[0][0]))
+    result = []
+    while ordered:
+        first_box, first_group = ordered.pop(0)
+        row = [(first_box, first_group)]
+        below = []
+        for box, group in ordered:
+            overlap = min(first_box[3], box[3]) - max(first_box[1], box[1])
+            row_height = min(first_box[3] - first_box[1], box[3] - box[1])
+            if overlap >= 0.48 * row_height:
+                row.append((box, group))
+            else:
+                below.append((box, group))
+        row.sort(key=lambda item: item[0][2 if rtl else 0], reverse=rtl)
+        result.extend(group for _, group in row)
+        ordered = below
+    return result
+
+
+def _right_to_left(reading_order: str) -> bool:
+    return reading_order.lower() in {"rtl", "right-to-left", "derecha a izquierda"}
+
+
+def _contour_box(contour) -> Box:
+    x, y, width, height = cv2.boundingRect(contour)
+    return x, y, x + width, y + height
+
+
+def _area(box: Box) -> int:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def _contains(outer: Box, inner: Box) -> bool:
+    return outer[0] <= inner[0] and outer[1] <= inner[1] and outer[2] >= inner[2] and outer[3] >= inner[3]
+
+
+def _same_frame(first: Box, second: Box) -> bool:
+    smaller = min(_area(first), _area(second))
+    larger = max(_area(first), _area(second))
+    if smaller < 0.85 * larger:
+        return False
+    overlap = (max(0, min(first[2], second[2]) - max(first[0], second[0]))
+               * max(0, min(first[3], second[3]) - max(first[1], second[1])))
+    return overlap >= 0.95 * smaller
+
+
+def _rectangle(contour, box: Box) -> bool:
+    if cv2.contourArea(contour) < 0.91 * _area(box):
+        return False
+    points = cv2.approxPolyDP(contour, 0.018 * cv2.arcLength(contour, True), True)
+    if len(points) != 4 or not cv2.isContourConvex(points):
+        return False
+    x0, y0, x1, y1 = box
+    corners = ((x0, y0), (x1 - 1, y0), (x1 - 1, y1 - 1), (x0, y1 - 1))
+    tolerance = max(2.5, 0.055 * min(x1 - x0, y1 - y0))
+    distances = np.linalg.norm(points.reshape(4, 1, 2) - np.asarray(corners), axis=2)
+    return bool(np.all(distances.min(axis=0) <= tolerance))
+
+
+def _panel_boxes(gray: np.ndarray, rtl: bool) -> list[Box]:
+    height, width = gray.shape
+    contours, _ = cv2.findContours(cv2.inRange(gray, 0, 96), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    possible = []
+    for contour in contours:
+        box = _contour_box(contour)
+        span_x, span_y = box[2] - box[0], box[3] - box[1]
+        if span_x < 0.16 * width or span_y < 0.15 * height or _area(box) < 0.045 * width * height:
+            continue
+        if _rectangle(contour, box):
+            possible.append(box)
+
+    unique = []
+    for box in sorted(possible, key=_area, reverse=True):
+        if not any(_same_frame(box, kept) for kept in unique):
+            unique.append(box)
+
+    # A page border can surround multiple sibling panels. Discard that border
+    # before removing the smaller frames contained in actual panels.
+    frames = []
+    for box in unique:
+        inside = [child for child in unique if child != box and _contains(box, child)]
+        top_inside = [child for child in inside if not any(parent != child and _contains(parent, child) for parent in inside)]
+        separated = all(not _box_overlaps(a, b) for i, a in enumerate(top_inside) for b in top_inside[i + 1:])
+        if len(top_inside) < 2 or not separated or sum(map(_area, top_inside)) < 0.36 * _area(box):
+            frames.append(box)
+
+    top_frames = [box for box in frames if not any(parent != box and _contains(parent, box) for parent in frames)]
+    return _order_rows([(box, box) for box in top_frames], rtl)
+
+
+def _scale_box(box: Box, scale: np.ndarray) -> Box:
+    return tuple(int(round(value * scale[i % 2])) for i, value in enumerate(box))
+
+
+def _panels_for(gray: np.ndarray, scale: np.ndarray, rtl: bool) -> list[dict]:
+    return [{"id": f"p{index:04d}", "box": list(_scale_box(box, scale))}
+            for index, box in enumerate(_panel_boxes(gray, rtl), 1)]
+
+
+def detect_panels(image: Image.Image, reading_order: str = "ltr") -> list[dict]:
+    """Find clear rectangular panel candidates in page coordinates."""
+    sample = image.convert("L")
+    sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
+    scale = np.asarray((image.width / sample.width, image.height / sample.height))
+    return _panels_for(np.asarray(sample), scale, _right_to_left(reading_order))
+
+
+def _text_enclosures(gray: np.ndarray) -> list[tuple[Box, np.ndarray, str]]:
+    height, width = gray.shape
+    contours, hierarchy = cv2.findContours(cv2.inRange(gray, 220, 255), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is None:
+        return []
+    enclosures = []
+    for index, contour in enumerate(contours):
+        if hierarchy[0, index, 3] != -1:
+            continue
+        box = _contour_box(contour)
+        area = _area(box)
+        if not 0.0025 * width * height <= area <= 0.72 * width * height:
+            continue
+        x0, y0, x1, y1 = box
+        if min(x0, y0, width - x1, height - y1) < 2 or min(x1 - x0, y1 - y0) < 18:
+            continue
+        if _rectangle(contour, box):
+            enclosures.append((box, contour, "narration"))
+        else:
+            fill = cv2.contourArea(contour) / area
+            hull_area = cv2.contourArea(cv2.convexHull(contour))
+            solidity_floor = 0.90 if fill < 0.62 else 0.86
+            if 0.58 <= fill <= 0.90 and hull_area > 0 and cv2.contourArea(contour) / hull_area >= solidity_floor:
+                enclosures.append((box, contour, "dialogue"))
+    return sorted(enclosures, key=lambda item: _area(item[0]))
+
+
+def _matching_enclosure(boxes: list[Box], scale: np.ndarray, enclosures: list):
+    boxes = [_scale_box(box, 1 / scale) for box in boxes]
+    text = _union(boxes)
+    for enclosure, contour, kind in enclosures:
+        if not _contains(enclosure, text) or _area(enclosure) < 1.45 * _area(text):
+            continue
+        centers = [((x0 + x1) / 2, (y0 + y1) / 2) for x0, y0, x1, y1 in boxes]
+        if all(cv2.pointPolygonTest(contour, center, False) >= 0 for center in centers):
+            return enclosure, contour, kind
+    return None
+
+
+def _region_kind(boxes: list[Box], scale: np.ndarray, background: str, enclosures: list) -> str:
+    enclosure = _matching_enclosure(boxes, scale, enclosures)
+    if enclosure is not None:
+        return enclosure[2]
+    return "art_text" if background == "complex" else "unknown"
+
+
+def unread_balloon_count(image: Image.Image, regions: list[dict]) -> int:
+    """Find closed balloons with glyph-sized marks and no corresponding OCR region."""
+    sample = image.convert('L')
+    sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
+    gray = np.asarray(sample)
+    scale = np.asarray((image.width / sample.width, image.height / sample.height))
+    centers = [((box[0] + box[2]) / (2 * scale[0]), (box[1] + box[3]) / (2 * scale[1]))
+               for region in regions if (box := _clip_box(region.get('box'), *image.size)) is not None]
+    count = 0
+    for (x, y, x1, y1), contour, kind in _text_enclosures(gray):
+        width, height = x1 - x, y1 - y
+        if kind != 'dialogue' or width * height > gray.size * .14 or any(cv2.pointPolygonTest(contour, point, False) >= 0 for point in centers):
+            continue
+        mask = np.zeros((height + 2, width + 2), np.uint8)
+        cv2.drawContours(mask, [contour - np.asarray((x - 1, y - 1))], -1, 255, cv2.FILLED)
+        margin = max(3, round(min(width, height) * .09))
+        interior = cv2.distanceTransform(mask, cv2.DIST_L2, 3)[1:-1, 1:-1] >= margin
+        ink = ((gray[y:y1, x:x1] < 140) & interior).astype(np.uint8)
+        _, _, components, _ = cv2.connectedComponentsWithStats(ink)
+        textlike = sum(4 <= w <= width * .46 and 5 <= h <= height * .46 and 10 <= area <= width * height * .05
+                       for _, _, w, h, area in components[1:])
+        if textlike >= 3:
+            count += 1
+    return count
+
+
+def _windows_ocr(image: Image.Image, regions: list[dict]) -> None:
+    if os.name != "nt":
+        return
+    powershell = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    if not powershell.is_file():
+        return
+
+    entries = []
+    selected = {}
+    for region in regions:
+        score = region['confidence']
+        tag = _WINDOWS_LANGUAGE_TAGS.get(region["language"].lower())
+        if score is not None and score >= 0.70:
+            continue
+        if not tag or region["vertical"]:
+            region["ocr_secondary_status"] = "language_undetermined" if not tag else "vertical_unavailable"
+            continue
+        bounds = _expanded(region["box"], 4, 4, image.size)
+        with image.crop(bounds) as crop, io.BytesIO() as buffer:
+            crop.thumbnail((768, 512), Image.Resampling.LANCZOS)
+            crop.save(buffer, "PNG", compress_level=2)
+            entries.append({"id": region["id"], "lang": tag, "png": base64.b64encode(buffer.getvalue()).decode("ascii")})
+        selected[region["id"]] = region
+        if len(entries) >= 8:
+            break
+    if not entries:
+        return
+
+    script = base64.b64encode(_WINDOWS_OCR_SCRIPT.encode('utf-16-le')).decode('ascii')
+    try:
+        process = subprocess.run(
+            [str(powershell), "-NoProfile", "-NoLogo", "-NonInteractive", "-EncodedCommand", script],
+            input=json.dumps(entries, separators=(',', ':')).encode('utf-8'), capture_output=True,
+            check=True, timeout=16, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS,
+        )
+        candidates = json.loads(process.stdout.decode('utf-8'))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        for region in selected.values():
+            region["ocr_secondary_status"] = "error"
+        return
+
+    for entry in candidates:
+        region = selected[entry["id"]]
+        alternative = entry["text"].strip()
+        region["ocr_secondary_status"] = entry["status"] if alternative or entry["status"] != "recognized" else "empty"
+        if alternative:
+            region.update(ocr_candidate=alternative, ocr_candidate_engine="Windows OCR")
+
+
+def detect_regions(image: Image.Image, reading_order: str, source_language: str = "auto", *, secondary_ocr: bool = False) -> list[dict]:
+    """Detect and group OCR lines into spatial regions with page-space coordinates."""
+    rtl = _right_to_left(reading_order)
+    sample = image.convert("RGB")
+    sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
+    pixels = cv2.cvtColor(np.asarray(sample), cv2.COLOR_RGB2BGR)
+    manual = _manual_language(source_language)
+    requested = manual.lower()
+    refinements = {}
+    with _OCR_LOCK:
+        engine = _ocr_engine(requested) if requested in _EXTENDED_RECOGNIZERS else _ocr_engine()
+        detected, strings, scores = engine(pixels, use_det=True, use_cls=True, use_rec=True)
+        if not manual and detected is not None and len(detected):
+            strings, scores, refinements = _recover_extra_scripts(pixels, detected, strings, scores)
+    if detected is None or len(detected) == 0:
+        return []
+
+    strings = strings if strings is not None else ()
+    scores = scores if scores is not None else ()
+    scale = np.asarray((image.width / sample.width, image.height / sample.height))
+    lines = []
+    for index, polygon in enumerate(detected):
+        points = np.asarray(polygon) * scale
+        if points.shape != (4, 2) or not np.isfinite(points).all():
+            continue
+        box = _box_for(points, image.width, image.height)
+        text = strings[index].strip() if index < len(strings) else ""
+        language = manual or _script_language(text)
+        if box[2] - box[0] < 3 or box[3] - box[1] < 3:
+            continue
+        score = float(scores[index]) if text and index < len(scores) and math.isfinite(scores[index]) else None
+        vertical = box[3] - box[1] >= 1.45 * (box[2] - box[0])
+        initial = refinements[index][1] if index in refinements else None
+        recognizer = "PP-OCRv5" if requested in _EXTENDED_RECOGNIZERS or index in refinements else "PP-OCRv6"
+        lines.append(_Line(box, np.rint(points).astype(int).tolist(), text, score, language, vertical, initial, recognizer))
+
+    gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
+    panels = _panels_for(gray, scale, rtl)
+    enclosures = _text_enclosures(gray)
+    groups = _reading_order(_group_lines(lines, np.asarray(image.convert("L"))), rtl)
+    regions = []
+    for index, group in enumerate(groups, 1):
+        scores = [line.confidence for line in group if line.confidence is not None]
+        flags = []
+        if any(not line.text for line in group):
+            flags.append("Texto ilegible o sin reconocer")
+        if scores and min(scores) < 0.70:
+            flags.append("OCR con confianza baja")
+        boxes = [line.box for line in group]
+        cjk = group[0].language.lower() in {"ja", "han"} or group[0].language.lower().startswith("zh")
+        delimiter = "" if group[0].vertical and cjk else "\n"
+        recognized = delimiter.join(line.text for line in group if line.text)
+        language = _language(recognized, manual, rtl)
+        if language == "unknown":
+            flags.append("Idioma sin determinar")
+        backgrounds = {_line_background(image, line.box) for line in group}
+        background = backgrounds.pop() if len(backgrounds) == 1 else "complex"
+        box = _union(boxes)
+        panel = next((item["id"] for item in panels if _contains(item["box"], box)), None)
+        kind = _region_kind(boxes, scale, background, enclosures)
+        if kind == "art_text":
+            flags.append("Texto sobre una ilustración. Comprueba si es una onomatopeya o un elemento decorativo")
+        elif kind == "unknown":
+            flags.append("Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento")
+        region = {
+            "id": f"r{index:04d}",
+            "box": list(box),
+            "original": recognized,
+            "raw_ocr": recognized,
+            "confidence": round(min(scores), 4) if scores else None,
+            "language": language,
+            "ocr_engine": " / ".join(sorted({line.engine for line in group})),
+            "glyph_boxes": [list(box) for box in boxes],
+            "polygons": [line.polygon for line in group],
+            "vertical": group[0].vertical,
+            "background": background,
+            "kind": kind,
+            "panel_id": panel,
+            "flags": flags,
+        }
+        if any(line.first_pass is not None for line in group):
+            region["ocr_first_pass"] = delimiter.join(line.first_pass if line.first_pass is not None else line.text for line in group)
+        regions.append(region)
+    if secondary_ocr:
+        _windows_ocr(image, regions)
+    return regions
+
+
+def _clip_box(box, width: int, height: int) -> Box | None:
+    if not isinstance(box, (tuple, list)) or len(box) != 4:
+        return None
+    try:
+        left, top, right, bottom = [int(value) for value in box]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    adjusted = (max(0, left), max(0, top), min(right, width), min(bottom, height))
+    return adjusted if adjusted[0] < adjusted[2] and adjusted[1] < adjusted[3] else None
+
+
+def _expanded(box: Box, pad_x: int, pad_y: int, size: tuple[int, int]) -> Box:
+    x0, y0, x1, y1 = box
+    return max(0, x0 - pad_x), max(0, y0 - pad_y), min(size[0], x1 + pad_x), min(size[1], y1 + pad_y)
+
+
+def _box_overlaps(left: Box, right: Box) -> bool:
+    return left[0] < right[2] and right[0] < left[2] and left[1] < right[3] and right[1] < left[3]
+
+
+def _uniform_color(samples: np.ndarray) -> np.ndarray | None:
+    if len(samples) < 16:
+        return None
+    color = np.quantile(samples, 0.65, axis=0).astype(np.uint8)
+    nearby = np.max(np.abs(samples.astype(np.int16) - color), axis=1) <= 18
+    return color if np.mean(nearby) >= 0.78 else None
+
+
+def _brightness(color: np.ndarray) -> int:
+    return int(cv2.cvtColor(color.reshape(1, 1, 3), cv2.COLOR_RGB2GRAY)[0, 0])
+
+
+def _line_background(image: Image.Image, box: Box) -> str:
+    outer = _expanded(box, 6, 6, image.size)
+    pixels = np.asarray(image.crop(outer).convert("RGB"))
+    ring = np.ones(pixels.shape[:2], dtype=bool)
+    ring[box[1] - outer[1]:box[3] - outer[1], box[0] - outer[0]:box[2] - outer[0]] = False
+    background = _uniform_color(pixels[ring])
+    if background is None:
+        return "complex"
+    return "uniform_light" if _brightness(background) > 124 else "uniform_dark"
+
+
+def _glyph_crop(image: Image.Image, box: Box, polygon: list | None, padding: int):
+    outer = _expanded(box, padding, padding, image.size)
+    array = np.array(image.crop(outer))
+    l0, t0, l1, t1 = box[0] - outer[0], box[1] - outer[1], box[2] - outer[0], box[3] - outer[1]
+    allowed = np.zeros(array.shape[:2], dtype=np.uint8)
+    if polygon:
+        points = np.asarray(polygon) - (outer[0], outer[1])
+        if points.shape != (4, 2) or not np.isfinite(points).all():
+            return None
+        cv2.fillConvexPoly(allowed, points.astype(np.int32), 255)
+    else:
+        allowed[t0:t1, l0:l1] = 255
+    return outer, array, allowed
+
+
+def _complex_foreground(gray: np.ndarray, allowed: np.ndarray) -> tuple[np.ndarray, int] | None:
+    kernel = np.ones((3, 3), np.uint8)
+    outside = cv2.dilate(allowed, np.ones((13, 13), np.uint8)) > allowed
+    if np.count_nonzero(outside) < 32:
+        return None
+    near = gray[outside]
+    dark, light = (float(value) for value in np.quantile(near, (0.05, 0.95)))
+    area = np.count_nonzero(allowed)
+    edge = (allowed > 0) & (cv2.erode(allowed, kernel) == 0)
+    masks = []
+    for possible in (((gray <= dark - 22) & (allowed > 0)), ((gray >= light + 22) & (allowed > 0))):
+        density = np.count_nonzero(possible) / max(1, area)
+        if not 0.012 <= density <= 0.24:
+            continue
+        count, labels, groups, _ = cv2.connectedComponentsWithStats(possible.astype(np.uint8))
+        strong = [index for index in range(1, count) if groups[index, cv2.CC_STAT_AREA] >= 4]
+        if len(strong) < 2:
+            continue
+        mask_inner = np.isin(labels, strong)
+        if np.any(mask_inner & edge) or any(groups[index, cv2.CC_STAT_AREA] > 0.08 * area for index in strong):
+            continue
+        mask = cv2.bitwise_and(cv2.dilate(mask_inner.astype(np.uint8) * 255, kernel), allowed)
+        if np.count_nonzero(mask) <= 0.42 * area:
+            masks.append(mask)
+    return (masks[0], int(np.median(near))) if len(masks) == 1 else None
+
+
+class _InpaintError(RuntimeError):
+    pass
+
+
+def _open_migan():
+    try:
+        import onnxruntime as ort
+        import psutil
+
+        if psutil.virtual_memory().available < 2400 * 1024**2:
+            raise _InpaintError("Hay poca RAM disponible para reconstruir este fondo.")
+        if not _MI_GAN_PATH.is_file() or _sha256(_MI_GAN_PATH) != _MI_GAN_HASH:
+            raise _InpaintError("El modelo local de reconstrucción falta o requiere reparación.")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = min(2, os.cpu_count() or 1)
+        options.inter_op_num_threads = 1
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+        return ort.InferenceSession(str(_MI_GAN_PATH), sess_options=options, providers=["CPUExecutionProvider"])
+    except _InpaintError:
+        raise
+    except Exception as error:
+        raise _InpaintError("No se pudo abrir el modelo local de reconstrucción.") from error
+
+
+def _migan_fill(session, array: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    try:
+        source = np.ascontiguousarray(array.transpose(2, 0, 1)[None])
+        keep = np.ascontiguousarray((255 - mask)[None, None])
+        result = session.run(["result"], {"image": source, "mask": keep})[0]
+    except Exception as error:
+        raise _InpaintError("La reconstrucción local falló.") from error
+    if result.shape != source.shape or result.dtype != np.uint8:
+        raise _InpaintError("La reconstrucción local devolvió una imagen no válida.")
+
+    # MI-GAN blends near the mask. Copy only the accepted glyph pixels so its
+    # output can't replace anything in the illustration outside the mask.
+    changed = mask > 0
+    cleaned = array.copy()
+    cleaned[changed] = result[0].transpose(1, 2, 0)[changed]
+    return cleaned
+
+
+def _complex_glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair):
+    if min(box[0], box[1], image.width - box[2], image.height - box[3]) < 3:
+        return None
+    line_w, line_h = box[2] - box[0], box[3] - box[1]
+    padding = min(52, max(22, min(line_w, line_h)))
+    if max(line_w, line_h) + 2 * padding > 768:
+        return None
+    crop = _glyph_crop(image, box, polygon, padding)
+    if crop is None:
+        return None
+    outer, array, allowed = crop
+    if array.shape[0] * array.shape[1] > 384_000:
+        return None
+    gray = cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
+    foreground = _complex_foreground(gray, allowed)
+    if foreground is None:
+        return None
+    mask, brightness = foreground
+    cleaned = repair(array, mask)
+    return outer, Image.fromarray(cleaned), Image.fromarray(mask), brightness
+
+
+def _flat_glyph_mask(contrast: np.ndarray, allowed: np.ndarray, foreground: np.ndarray, radius: int) -> np.ndarray:
+    strong = (foreground != 0) & (allowed != 0)
+    neighborhood = cv2.dilate(strong.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2))
+    possible = (allowed != 0) & (contrast > 2) & (neighborhood != 0)
+    count, labels = cv2.connectedComponents(possible.astype(np.uint8))
+    connected = np.zeros(count, dtype=bool)
+    connected[labels[strong]] = True
+    connected[0] = False
+    return connected[labels].astype(np.uint8) * 255
+
+
+def _glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair=None, *, flat_balloon: bool = False) -> tuple[Box, Image.Image, Image.Image, int] | None:
+    crop = _glyph_crop(image, box, polygon, 6)
+    if crop is None:
+        return None
+    outer, array, glyph_area = crop
+    kernel = np.ones((3, 3), np.uint8)
+    allowed = cv2.dilate(glyph_area, kernel)
+    ring = array[allowed == 0]
+    background = _uniform_color(ring)
+    if background is None:
+        return _complex_glyph_patch(image, box, polygon, repair) if repair is not None else None
+
+    brightness = _brightness(background)
+    gray = cv2.cvtColor(array, cv2.COLOR_RGB2GRAY).astype(np.int16)
+    contrast = brightness - gray if brightness > 124 else gray - brightness
+    foreground = ((contrast > 18) & (allowed > 0)).astype(np.uint8) * 255
+    filled_fraction = np.count_nonzero(foreground) / max(1, np.count_nonzero(allowed))
+    if not 0.001 <= filled_fraction <= 0.55:
+        return None
+
+    if flat_balloon and brightness >= 225 and int(np.ptp(background)) <= 12:
+        similar = np.max(np.abs(ring.astype(np.int16) - background), axis=1) <= 10
+        if np.mean(similar) >= 0.80:
+            radius = max(3, min(6, min(box[2] - box[0], box[3] - box[1]) // 30))
+            flat_mask = _flat_glyph_mask(contrast, glyph_area, foreground, radius)
+            if 0 < np.count_nonzero(flat_mask) <= 0.60 * np.count_nonzero(glyph_area):
+                # Flat paper takes its sampled color exactly. A Telea blend can
+                # pull a faint remnant of the old stroke back into the mask.
+                cleaned = array.copy()
+                cleaned[flat_mask != 0] = background
+                return outer, Image.fromarray(cleaned), Image.fromarray(flat_mask), brightness
+
+    mask = cv2.bitwise_and(cv2.dilate(foreground, kernel), allowed)
+    cleaned = cv2.inpaint(array, mask, 3, cv2.INPAINT_TELEA)
+    return outer, Image.fromarray(cleaned), Image.fromarray(mask), brightness
+
+
+def _layout_box(image: Image.Image, box: Box, neighbors: list[Box]) -> Box:
+    width, height = box[2] - box[0], box[3] - box[1]
+    pad_x, pad_y = min(60, max(8, height // 3)), min(24, max(5, height // 5))
+    center_sample = np.asarray(image.crop(box).convert("L"))
+    brightness = int(np.quantile(center_sample, 0.85))
+    if brightness < 200:
+        return box
+
+    for ratio in (1.0, 0.65, 0.35):
+        bounds = _expanded(box, int(pad_x * ratio), int(pad_y * ratio), image.size)
+        if any(_box_overlaps(bounds, other) for other in neighbors):
+            continue
+        pixels = np.asarray(image.crop(bounds).convert("L"))
+        ring = np.ones(pixels.shape, dtype=np.bool_)
+        ring[box[1] - bounds[1]:box[3] - bounds[1], box[0] - bounds[0]:box[2] - bounds[0]] = False
+        if ring.any() and float(np.mean(pixels[ring] >= brightness - 18)) >= 0.97:
+            return bounds
+    return box
+
+
+@lru_cache(maxsize=128)
+def _font(size: int, font_path: str = ""):
+    if font_path:
+        return ImageFont.truetype(font_path, size=size)
+    return ImageFont.load_default(size=size)
+
+
+def _font_covers(font, text: str) -> bool:
+    missing = bytes(font.getmask("\U0010ffff"))
+    characters = {ch for ch in text if not ch.isspace() and unicodedata.category(ch) not in {"Cf", "Mn"}}
+    return all(bytes(font.getmask(ch)) != missing for ch in characters)
+
+
+def _select_font(text: str, target: str, custom_path: str, *, comic: bool = False, italic: bool = False) -> str:
+    if custom_path:
+        if _font_covers(_font(20, custom_path), text):
+            return custom_path
+        raise OSError("La fuente seleccionada no contiene todos los caracteres.")
+    if comic:
+        name = "ComicNeue-BoldItalic.ttf" if italic else "ComicNeue-Bold.ttf"
+        path = _COMIC_FONT_DIR / name
+        if path.is_file() and _font_covers(_font(20, str(path)), text):
+            return str(path)
+    if _font_covers(_font(20), text):
+        return ""
+
+    target = target.lower()
+    if target in {"zh-hant", "zh-tw"}:
+        target = "zh-tr"
+    elif target.startswith("zh") and target != "zh-tr":
+        target = "zh"
+    if target not in _WINDOWS_FONTS:
+        if _KANA.search(text):
+            target = "ja"
+        elif _KOREAN.search(text):
+            target = "ko"
+        elif _CJK_GLYPH.search(text):
+            target = _language(text, "", False).lower()
+        elif _CYRILLIC.search(text):
+            target = "ru"
+
+    directory = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    for name in (*_WINDOWS_FONTS.get(target, ()), "segoeui.ttf", "arial.ttf"):
+        path = directory / name
+        if path.is_file() and _font_covers(_font(20, str(path)), text):
+            return str(path)
+    raise OSError("No hay una fuente local que contenga todos los caracteres.")
+
+
+def _cjk_chunks(paragraph: str) -> list[str]:
+    chunks = []
+    word = ""
+    whitespace = ""
+    for character in paragraph:
+        if character.isspace():
+            if word:
+                chunks.append(whitespace + word)
+                word = ""
+            whitespace = " "
+        elif _CJK_GLYPH.fullmatch(character) or character in _CJK_OPEN or character in _CJK_CLOSE:
+            if word:
+                chunks.append(whitespace + word)
+                word, whitespace = "", ""
+            chunks.append(whitespace + character)
+            whitespace = ""
+        else:
+            word += character
+    if word:
+        chunks.append(whitespace + word)
+
+    units = []
+    for chunk in chunks:
+        if units and (units[-1][-1] in _CJK_OPEN or chunk.lstrip()[0] in _CJK_CLOSE):
+            units[-1] += chunk
+        else:
+            units.append(chunk)
+    return units
+
+
+def _wrap(text: str, font, width: int) -> str | None:
+    lines = []
+    for paragraph in text.splitlines():
+        line = ""
+        units = _wrap_units(paragraph)
+        for unit in units:
+            if font.getlength(unit.lstrip()) > width:
+                return None
+            candidate = (line + unit).lstrip()
+            if line and font.getlength(candidate) > width:
+                lines.append(line)
+                line = unit.lstrip()
+            else:
+                line = candidate
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _wrap_units(paragraph: str) -> list[str]:
+    return _cjk_chunks(paragraph) if _CJK_GLYPH.search(paragraph) else [f" {word}" for word in paragraph.split()]
+
+
+def _balloon_space(image: Image.Image, box: Box, glyphs: list[Box], neighbors: list[Box], enclosures, scale):
+    shape = _matching_enclosure([box, *glyphs], scale, enclosures)
+    if shape is None:
+        return None
+    enclosure, contour, kind = shape
+    bounds = _scale_box(enclosure, scale)
+    if _area(bounds) > 1_800_000:
+        return None
+    x0, y0, x1, y1 = bounds
+    width, height = x1 - x0, y1 - y0
+    points = np.rint(contour * scale - (x0, y0)).astype(np.int32)
+    mask = np.zeros((height + 2, width + 2), dtype=np.uint8)
+    cv2.drawContours(mask, [points + 1], -1, 255, thickness=cv2.FILLED)
+    margin = max(5, round(min(width, height) * 0.07))
+    edge_distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)[1:-1, 1:-1]
+    interior = edge_distance >= margin
+    core = cv2.moments((edge_distance >= 0.72 * float(edge_distance.max())).astype(np.uint8), binaryImage=True)
+    if not core["m00"]:
+        return None
+    center = round(core["m10"] / core["m00"]), round(core["m01"] / core["m00"])
+    for left, top, right, bottom in neighbors:
+        if _box_overlaps(bounds, (left, top, right, bottom)) and interior[
+            max(0, top - y0):bottom - y0, max(0, left - x0):right - x0
+        ].any():
+            return None
+
+    # Keep dark details in the balloon outside the text that OCR actually found.
+    light = np.asarray(image.crop(bounds).convert("L")) >= 185
+    for left, top, right, bottom in glyphs:
+        light[max(0, top - y0):bottom - y0, max(0, left - x0):right - x0] = True
+    return bounds, interior & light, kind, center
+
+
+def _centered_row_widths(interior, center_x):
+    blocked_left = ~interior[:, :center_x + 1][:, ::-1]
+    blocked_right = ~interior[:, center_x:]
+    left = np.where(blocked_left.any(axis=1), blocked_left.argmax(axis=1), center_x)
+    right = np.where(blocked_right.any(axis=1), blocked_right.argmax(axis=1), interior.shape[1] - center_x)
+    return 2 * np.minimum(left, right)
+
+
+def _line_capacities(row_widths, top, glyph_height, leading, count):
+    widths = []
+    for index in range(count):
+        y0 = top + leading * index
+        y1 = y0 + glyph_height
+        if y0 < 0 or y1 > len(row_widths):
+            return []
+        widths.append(int(row_widths[y0:y1].min()))
+    return widths
+
+
+def _balanced_lines(units, ends, widths, measure, average):
+    @lru_cache(maxsize=None)
+    def find(row, start):
+        if row == len(widths):
+            return (0.0, []) if start == len(units) else None
+        if len(units) - start < len(widths) - row:
+            return None
+        best = None
+        ideal = min(average, widths[row])
+        for stop in range(start + 1, int(ends[start]) + 1):
+            phrase, width = measure(start, stop)
+            if width > widths[row]:
+                break
+            rest = find(row + 1, stop)
+            if rest is None:
+                continue
+            cost = ((width - ideal) / max(12, ideal)) ** 2 + rest[0]
+            if best is None or cost < best[0]:
+                best = cost, [phrase, *rest[1]]
+        return best
+
+    result = find(0, 0)
+    return "\n".join(result[1]) if result else None
+
+
+def _lettering(text, font, spacing, stroke, size, position, slant, *, mode="L", fill=255, stroke_fill=255):
+    layer = Image.new(mode, size)
+    ImageDraw.Draw(layer).multiline_text(
+        position, text, font=font, fill=fill, align="center", spacing=spacing,
+        stroke_width=stroke, stroke_fill=stroke_fill,
+    )
+    if slant:
+        layer = layer.transform(layer.size, Image.Transform.AFFINE, (1, 0.18, -slant, 0, 1, 0), Image.Resampling.BICUBIC)
+    return layer
+
+
+def _ink_fits(space, layout) -> bool:
+    bounds, interior, _, _ = space
+    text, font, spacing, stroke, (x, y), footprint, slant = layout
+    if not _contains(bounds, footprint):
+        return False
+    left, top, right, bottom = footprint
+    layer = _lettering(text, font, spacing, stroke, (right - left, bottom - top), (x - left, y - top), slant)
+    safe = interior[top - bounds[1]:bottom - bounds[1], left - bounds[0]:right - bounds[0]]
+    return not np.any((np.asarray(layer) != 0) & ~safe)
+
+
+def _typeset_balloon(text: str, space, region: dict, image_size, target_language: str):
+    try:
+        requested_size = int(region.get("font_size") or 0)
+        dx = int(region.get("offset_x") or 0)
+        dy = int(region.get("offset_y") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    units, ends = [], []
+    paragraphs = text.splitlines()
+    for paragraph in paragraphs:
+        words = _wrap_units(paragraph) or [""]
+        units.extend(words)
+        ends.extend([len(units)] * len(words))
+    if not units or len(units) > 84 or len(text) > 3000 or len(paragraphs) > 12:
+        return None
+
+    bounds, interior, kind, center = space
+    height, width = interior.shape
+    center_x, center_y = center[0] + dx, center[1] + dy
+    if not (0 <= center_x < width and 0 <= center_y < height):
+        return None
+    row_widths = _centered_row_widths(interior, center_x)
+    maximum = min(160, max(12, round(min(width, height) * 0.45)))
+    minimum = min(maximum, max(12, min(24, round(min(image_size) * 0.01))))
+    italic = bool(region.get("italic"))
+    path = _select_font(text, target_language, str(region.get("font_path") or ""), comic=kind == "dialogue", italic=italic)
+    shear = italic and Path(path).name != "ComicNeue-BoldItalic.ttf"
+    probe = "".join(dict.fromkeys(ch for ch in text if not ch.isspace()))
+    draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+
+    def layout_at_size(size):
+        font = _font(size, path)
+        spacing = max(2, size // 8)
+        stroke = 1 if region.get("bold") or region.get("outline") else 0
+        _, probe_top, _, probe_bottom = draw.textbbox((0, 0), probe, font=font, stroke_width=stroke)
+        glyph_height = math.ceil(probe_bottom - probe_top) + 2
+        leading = math.ceil(draw.multiline_textbbox((0, 0), f"{probe}\n{probe}", font=font, spacing=spacing,
+                                                    stroke_width=stroke)[3] - probe_bottom)
+        full_width = sum(font.getlength(line) for line in paragraphs)
+
+        @lru_cache(maxsize=None)
+        def measure(start, stop):
+            line = "".join(units[start:stop]).lstrip()
+            return line, float(font.getlength(line))
+
+        for count in range(len(paragraphs), min(len(units), 12) + 1):
+            block_height = glyph_height + (count - 1) * leading
+            if block_height > height:
+                break
+            top = center_y - block_height // 2
+            capacities = _line_capacities(row_widths, top, glyph_height, leading, count)
+            reserve = 2 + 2 * stroke + (math.ceil(block_height * 0.18) if shear else 0)
+            widths = [max(0, capacity - reserve) for capacity in capacities]
+            if len(widths) != count or sum(widths) < full_width * 0.88:
+                continue
+            wrapped = _balanced_lines(units, ends, widths, measure, full_width / count)
+            if not wrapped:
+                continue
+            l, t, r, b = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=spacing, align="center", stroke_width=stroke)
+            l, t, r, b = math.floor(l), math.floor(t), math.ceil(r), math.ceil(b)
+            slant = math.ceil((b - t) * 0.18) if shear else 0
+            x = bounds[0] + center_x - (r - l + slant) // 2 - l
+            y = bounds[1] + center_y - (b - t) // 2 - t
+            footprint = (x + l, y + t, x + r + slant, y + b)
+            layout = wrapped, font, spacing, stroke, (x, y), footprint, slant
+            if _ink_fits(space, layout):
+                return layout
+        return None
+
+    if 6 <= requested_size <= 320:
+        return layout_at_size(requested_size)
+    # Check sizes in coarse steps and refine the first successful interval.
+    # This bounds work on long dialogue while retaining readable intermediate sizes.
+    previous = maximum
+    sizes = [*range(maximum, minimum, -4), minimum]
+    for size in sizes:
+        layout = layout_at_size(size)
+        if layout is not None:
+            for larger in range(previous - 1, size, -1):
+                refined = layout_at_size(larger)
+                if refined is not None:
+                    return refined
+            return layout
+        previous = size
+    return None
+
+
+def _typeset(text: str, bounds: Box, region: dict, image_size: tuple[int, int], target_language: str = ""):
+    try:
+        requested_size = int(region.get("font_size") or 0)
+        dx = int(region.get("offset_x") or 0)
+        dy = int(region.get("offset_y") or 0)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    width = bounds[2] - bounds[0] - 4
+    height = bounds[3] - bounds[1] - 4
+    if width < 6 or height < 8 or len(text) > 3000:
+        return None
+    maximum = min(84, max(11, height))
+    auto_minimum = min(maximum, max(11, round(max(image_size) * 0.005)))
+    sizes = [requested_size] if 6 <= requested_size <= 320 else range(maximum, auto_minimum - 1, -1)
+    italic = bool(region.get("italic"))
+    path = _select_font(text, target_language, str(region.get("font_path") or ""), comic=region.get("kind") == "dialogue", italic=italic)
+    draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+    for size in sizes:
+        font = _font(size, path)
+        spacing = max(2, size // 7)
+        stroke = 1 if region.get("bold") or region.get("outline") else 0
+        wrapped = _wrap(text, font, width - 2 * stroke)
+        if not wrapped:
+            continue
+        l, t, r, b = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=spacing, align="center", stroke_width=stroke)
+        l, t, r, b = math.floor(l), math.floor(t), math.ceil(r), math.ceil(b)
+        slant = math.ceil((b - t) * 0.18) if italic and Path(path).name != "ComicNeue-BoldItalic.ttf" else 0
+        if r - l + slant > width or b - t > height:
+            continue
+        x = bounds[0] + (width + 4 - (r - l + slant)) // 2 - l + dx
+        y = bounds[1] + (height + 4 - (b - t)) // 2 - t + dy
+        footprint = (x + l, y + t, x + r + slant, y + b)
+        if _clip_box(footprint, *image_size) != footprint:
+            return None
+        return wrapped, font, spacing, stroke, (x, y), footprint, slant
+    return None
+
+
+def render_page(image: Image.Image, regions: list[dict], *, target_language: str = "") -> tuple[Image.Image, list[str]]:
+    """Render translated text over safe glyph repairs and report regions requiring review."""
+    output = image.convert("RGB")
+    warnings = []
+    painted = []
+    session = None
+    neural_count = 0
+    enclosures = None
+    scale = None
+
+    def repair_glyphs(array, mask):
+        nonlocal session, neural_count
+        if session is None:
+            session = _open_migan()
+        cleaned = _migan_fill(session, array, mask)
+        neural_count += 1
+        return cleaned
+
+    boxes = [_clip_box(region.get("box"), *output.size) for region in regions]
+    for index, (region, box) in enumerate(zip(regions, boxes), 1):
+        if region.get("skip"):
+            continue
+        label = str(region.get("id") or index)
+        if region.get("raw_ocr", region.get("original")) == region.get("original"):
+            warnings.extend(f"{label}: {flag}." for flag in region.get("flags", ()))
+        translated = unicodedata.normalize("NFC", str(region.get("translation") or "")).strip()
+        if not translated:
+            continue
+        if box is None:
+            warnings.append(f"{label}: la región editada está fuera de la página.")
+            continue
+
+        neighbors = [other for i, other in enumerate(boxes, 1) if i != index and other is not None] + painted
+        source_boxes = region.get("glyph_boxes") or ([box] if region.get("original") else [])
+        glyphs = [_clip_box(glyph, *output.size) for glyph in source_boxes]
+        space = None
+        if glyphs and all(glyph is not None for glyph in glyphs):
+            if enclosures is None:
+                sample = image.convert("L")
+                sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
+                enclosures = _text_enclosures(np.asarray(sample))
+                scale = np.asarray((image.width / sample.width, image.height / sample.height))
+            space = _balloon_space(image, box, glyphs, neighbors, enclosures, scale)
+        try:
+            layout = _typeset_balloon(translated, space, region, output.size, target_language) if space is not None else None
+            if layout is None:
+                bounds = box if region.get("manual") and not region.get("glyph_boxes") else _layout_box(image, box, neighbors)
+                layout = _typeset(translated, bounds, region, output.size, target_language)
+                if space is not None and layout is not None and not _ink_fits(space, layout):
+                    layout = None
+        except OSError as error:
+            reason = str(error) if str(error).startswith(("No hay una fuente", "La fuente seleccionada")) else "No se pudo abrir la fuente seleccionada."
+            warnings.append(f"{label}: {reason}")
+            continue
+        if layout is None:
+            warnings.append(f"{label}: la traducción no cabe con un tamaño legible.")
+            continue
+
+        text, font, spacing, stroke, position, footprint, slant = layout
+        if any(_box_overlaps(footprint, other) for other in neighbors):
+            warnings.append(f"{label}: el texto se superpone con otra región.")
+            continue
+
+        polygons = region.get("polygons") or []
+        patches = []
+        tones = []
+        before_repairs = neural_count
+        repair_failure = ""
+        repair = repair_glyphs if region.get("repair_complex") or region.get("complex_repair") else None
+        for j, line in enumerate(glyphs):
+            if line is None:
+                break
+            try:
+                patch = _glyph_patch(output, line, polygons[j] if j < len(polygons) else None, repair, flat_balloon=space is not None)
+            except _InpaintError as error:
+                repair_failure = str(error)
+                break
+            if patch is None:
+                break
+            patches.append(patch)
+            tones.append(patch[3])
+
+        if len(patches) != len(glyphs):
+            warning = "se conservó el texto original porque la limpieza requiere revisión."
+            warnings.append(f"{label}: {warning} {repair_failure}".strip())
+            continue
+        if neural_count > before_repairs:
+            warnings.append(f"{label}: se reconstruyó el fondo con MI-GAN. Revisa el resultado.")
+        if not glyphs:
+            tones.append(int(np.median(np.asarray(image.crop(box).convert("L")))))
+            warnings.append(f"{label}: se colocó la traducción sobre la imagen original sin borrar contenido.")
+        for patch_box, patch, mask, _ in patches:
+            output.paste(patch, patch_box[:2], mask)
+
+        dark_text = float(np.median(tones)) >= 124
+        ink, contrast_ink = ("black", "white") if dark_text else ("white", "black")
+        style = dict(font=font, fill=ink, align="center", spacing=spacing,
+                     stroke_width=stroke, stroke_fill=contrast_ink if region.get("outline") else ink)
+        if slant:
+            x0, y0, x1, y1 = footprint
+            overlay = _lettering(text, font, spacing, stroke, (x1 - x0, y1 - y0), (position[0] - x0, position[1] - y0),
+                                slant, mode="RGBA", fill=ink, stroke_fill=style["stroke_fill"])
+            output.paste(overlay, (x0, y0), overlay)
+        else:
+            ImageDraw.Draw(output).multiline_text(position, text, **style)
+        painted.append(footprint)
+    return output, warnings
+
+
+def save_png(image: Image.Image, path: Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".png.tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            image.save(stream, format="PNG", compress_level=4)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

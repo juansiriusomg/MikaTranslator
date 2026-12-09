@@ -1,0 +1,480 @@
+from __future__ import annotations
+
+import argparse
+import re
+import time
+import uuid
+from pathlib import Path
+import shutil
+
+from . import imaging
+from .characters import cast_context
+from .narrative import contextual_translation, cues, memory_snippets
+from .resources import Monitor, lower_priority
+from .store import PROFILES, Store, source_files, source_fingerprint
+from .translation import Reviewer, TranslationError, TranslationResourceError, Translator
+
+
+class Interrupted(Exception):
+    pass
+
+
+class ResourcePause(Interrupted):
+    pass
+
+
+class PageChanged(Interrupted):
+    pass
+
+
+class SourceChanged(Exception):
+    pass
+
+
+def excluded(region, options):
+    key = {'sfx': 'translate_sfx', 'sign': 'translate_signs', 'note': 'translate_notes',
+           'decorative': 'translate_decorative'}.get(region.get('kind'))
+    return key is not None and not options.get(key, True)
+
+
+def review_flags(original, translated, glossary=None):
+    if not translated.strip():
+        return ['Traducción vacía.']
+    problems = []
+    source_numbers = set(re.findall(r'\d+', original))
+    if source_numbers - set(re.findall(r'\d+', translated)):
+        problems.append('Comprueba los números del original.')
+    if len(translated) > max(85, 7 * len(original)):
+        problems.append('Traducción inusualmente extensa.')
+    sentence_endings = r'[。！？]+|[.!?]+(?=[\s\"”»]|$)'
+    total_original = len(re.findall(sentence_endings, original))
+    total_translated = len(re.findall(sentence_endings, translated))
+    if total_original >= 2 and total_translated < total_original and len(translated) < len(original) * 0.8:
+        problems.append('Posible omisión de una frase. Compara el diálogo completo.')
+    if re.search(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]', translated):
+        problems.append('Se conservan caracteres del idioma original.')
+    if translated.casefold().strip(' .!?…') == original.casefold().strip(' .!?…') and len(original.split()) >= 3:
+        problems.append('El resultado coincide con el original.')
+    masculine = bool(re.search(r'\bhe\b|\bhim\b|彼(?!女)', original, re.IGNORECASE))
+    feminine = bool(re.search(r'\bshe\b|\bher\b|彼女', original, re.IGNORECASE))
+    explicit_m = bool(re.search(r'\bél\b', translated, re.IGNORECASE))
+    explicit_f = bool(re.search(r'\bella\b', translated, re.IGNORECASE))
+    if (masculine and not feminine and explicit_f and not explicit_m) or (feminine and not masculine and explicit_m and not explicit_f):
+        problems.append('Posible cambio de género en un pronombre explícito.')
+    if any(term.casefold() not in translated.casefold() for term in (glossary or {}).values()):
+        problems.append('Comprueba un término del glosario que no aparece en el resultado.')
+    return problems
+
+
+def model_review(original, translated, glossary, model, target):
+    checks = review_flags(original, translated, glossary) if target == 'es' else []
+    warnings = getattr(model, 'last_warnings', ()) if model is not None else ()
+    evidence = getattr(model, 'last_name_evidence', ()) if model is not None else ()
+    return list(dict.fromkeys([*checks, *warnings])), list(evidence)
+
+
+class Work:
+    def __init__(self, store, identifier):
+        self.store = store
+        self.identifier = identifier
+        self.job = store.project(identifier)
+        self.path = Path(self.job['source'])
+        self.translator = None
+        self.translation_config = None
+        self.monitor = Monitor()
+        self.pressure = 0
+        self.last_sample = 0
+        self.source_stats = {}
+
+    @staticmethod
+    def stat_key(path):
+        stat = path.stat()
+        return stat.st_size, stat.st_mtime_ns
+
+    def validate_source(self):
+        refs = [page['ref'] for page in self.store.pages(self.identifier)]
+        try:
+            paths = source_files(self.path, refs)
+            snapshot = {path: self.stat_key(path) for path in paths}
+            if source_fingerprint(self.path, refs) != self.job['fingerprint']:
+                raise SourceChanged()
+            if any(self.stat_key(path) != stats for path, stats in snapshot.items()):
+                raise SourceChanged()
+            self.source_stats = snapshot
+        except (OSError, ValueError):
+            raise SourceChanged() from None
+
+    def load(self, ref):
+        try:
+            path = source_files(self.path, [ref])[0]
+            if self.source_stats.get(path) != self.stat_key(path):
+                raise SourceChanged()
+        except (OSError, ValueError):
+            raise SourceChanged() from None
+        return imaging.load_page(self.path, ref, native_scan=self.job['options'].get('native_scan', False))
+
+    def check(self):
+        job = self.store.project(self.identifier)
+        if job['status'] != 'running':
+            raise Interrupted()
+        options = job['options']
+        now = time.monotonic()
+        if now - self.last_sample >= 2:
+            metrics = self.monitor.sample()
+            ram = metrics['ram_free']
+            temp = metrics['gpu_temperature'] or 0
+            vram = metrics['vram_free']
+            gpu_active = self.translator is not None and self.translator.backend == 'vulkan'
+            # The launch reserve includes the model's allocation. Running protection uses
+            # the same critical RAM and recovery margins as the desktop monitor.
+            if ram < 1800 or temp >= 87 or (gpu_active and vram is not None and vram < 300):
+                self.pressure += 1
+            elif ram >= 2150 and temp <= 82 and (not gpu_active or vram is None or vram >= 450):
+                self.pressure = 0
+            self.last_sample = now
+            if self.pressure >= 2:
+                raise ResourcePause('Pausa automática por presión de recursos.')
+        return options
+
+    def close_model(self):
+        translator, self.translator = self.translator, None
+        self.translation_config = None
+        if translator is not None:
+            translator.__exit__(None, None, None)
+
+    def model(self, options, source, target):
+        from .translation import LightTranslator
+
+        mode, backend = options['mode'], options['backend']
+        base = PROFILES[mode]
+        keys = ('threads', 'context_tokens', 'memory_floor_mib', 'vram_floor_mib')
+        requested = {key: options.get(key) or base[key] for key in keys}
+        requested.update(mode=mode, backend=backend, model_path=options.get('model_path') or '',
+                         gpu_layers=options.get('gpu_layers'),
+                         light_memory_floor_mib=max(2100, options.get('light_memory_floor_mib') or 2200))
+
+        loaded = self.translator
+        if loaded is not None and loaded.pid is not None and requested == self.translation_config:
+            if loaded.backend != 'marian' or LightTranslator.supports(source, target):
+                return loaded
+
+        if backend == 'marian' and not LightTranslator.supports(source, target):
+            raise TranslationResourceError('El motor ligero instalado requiere un origen japonés o inglés y destino español.')
+
+        # Only a real load consults the launch reserve. Never pick a new plan using a RAM
+        # reading that already includes the resident model or an estimate of its cost.
+        self.close_model()
+        available = self.monitor.sample()['ram_free']
+        config = requested.copy()
+        use_light = backend == 'marian' or (
+            backend == 'auto' and mode != 'quality' and not requested['model_path']
+            and (mode == 'light' or available < requested['memory_floor_mib'])
+            and LightTranslator.supports(source, target)
+        )
+        if use_light:
+            config['backend'] = 'marian'
+        elif backend == 'auto':
+            if available < 5500:
+                config['backend'] = 'cpu'
+            if mode != 'quality' and available < requested['memory_floor_mib'] + 650:
+                if not options.get('context_tokens'):
+                    config['context_tokens'] = min(1024, config['context_tokens'])
+                if not options.get('threads'):
+                    config['threads'] = min(3, config['threads'])
+
+        floor = config['light_memory_floor_mib'] if use_light else config['memory_floor_mib']
+        if available < floor:
+            raise ResourcePause(f'Hay {available} MiB de RAM libre. Cargar el modelo requiere {floor} MiB. Reanuda cuando haya margen.')
+        translator = LightTranslator(config) if use_light else Translator(config)
+        translator.__enter__()
+        self.translator, self.translation_config = translator, requested
+        engine = ('OPUS-MT · modo ligero, sin contexto narrativo' if use_light
+                  else f'{translator.model_path.name} · {translator.backend.upper()}')
+        self.store.status(self.identifier, 'running', ('running',), engine)
+        return translator
+
+    def save(self, page, **changes):
+        if not self.store.checkpoint(self.identifier, page['number'], page['revision'], changes):
+            raise PageChanged()
+        page.update(changes)
+
+    def recognize(self, page, options, image=None):
+        if page['phase'] not in ('pending', 'detecting'):
+            return
+        self.save(page, phase='detecting')
+        try:
+            original = image if image is not None else self.load(page['ref'])
+            regions = imaging.detect_regions(original, options['direction'], options['source'],
+                                             secondary_ocr=options.get('secondary_ocr', False))
+        except (Interrupted, SourceChanged):
+            raise
+        except Exception as exc:
+            self.save(page, phase='error', warnings=[f'Falló la lectura u OCR de la página ({type(exc).__name__}).'])
+            return
+        self.save(page, phase='ocr', regions=regions)
+
+    def context(self, page, options):
+        radius = options.get('window') or PROFILES[options['mode']]['window']
+        numbers = self.store.nearby_pages(self.identifier, page['number'] - radius, page['number'] + radius)
+        nearby = []
+        for number in numbers:
+            candidate = page if number == page['number'] else self.store.page(self.identifier, number)
+            self.recognize(candidate, self.check())
+            for region in candidate['regions']:
+                if region.get('original'):
+                    nearby.append((candidate['number'], region['id'], region['original'], contextual_translation(region)))
+        return nearby
+
+    def translate(self, page, options):
+        if page['phase'] not in ('ocr', 'translating'):
+            return
+        self.save(page, phase='translating')
+        if not page['regions']:
+            self.save(page, phase='translated', warnings=['OCR sin texto. Revisa si se omitió alguna región.'])
+            return
+        context = self.context(page, options)
+        glossary = self.store.glossary(self.identifier)
+        notes = self.store.narrative_notes(self.identifier, page['number'])
+        automatic_notes = []
+        for entry in self.store.page_memory(self.identifier, page['number'] - 1):
+            automatic_notes.extend({'kind': cue['kind'], 'description': f"P. {entry['page']}: {cue['evidence']}"}
+                                   for cue in entry['observations'])
+        notes.extend(automatic_notes[:12])
+        past = self.store.prior_dialogues(self.identifier, max(1, page['number'] - (options.get('window') or PROFILES[options['mode']]['window'])))
+        for region in page['regions']:
+            options = self.check()
+            original = region.get('original', '').strip()
+            source = region.get('language') or options['source']
+            if region.get('manual_translation') or region.get('skip') or not original:
+                continue
+            if excluded(region, options):
+                continue
+            if region.get('translation') and region.get('translated_from') == original:
+                continue
+            if not any(character.isalnum() for character in original):
+                region.update(translation=original, translated_from=original, skip=True)
+                self.save(page, regions=page['regions'])
+                continue
+            confidence = region.get('confidence')
+            if (source == 'unknown' and len(original) <= 3 and confidence is not None and confidence < 0.6):
+                region['review'] = ['OCR breve con baja confianza. Corrige el texto o confirma el idioma para traducirlo.']
+                self.save(page, regions=page['regions'])
+                continue
+            if source == options['target']:
+                region.update(translation=original, translated_from=original, skip=True)
+                self.save(page, regions=page['regions'])
+                continue
+            if options['backend'] == 'marian' and (source not in ('ja', 'en') or options['target'] != 'es'):
+                region['review'] = ['El idioma de esta región requiere un motor GGUF.']
+                self.save(page, regions=page['regions'])
+                continue
+            current = (page['number'], region['id'])
+            current_index = next((n for n, segment in enumerate(context) if segment[:2] == current), 0)
+            start = max(0, current_index - 4)
+            end = min(len(context), current_index + 5)
+            neighbors = []
+            for number, rid, text, translated in context[start:end]:
+                if (number, rid) != current:
+                    neighbors.append(f'{text[:160]} → {translated[:160]}' if translated else text[:160])
+            if options['mode'] in ('quality', 'night'):
+                before = page['number'] - (options.get('window') or PROFILES[options['mode']]['window'])
+                far = [(row['page'], [{'original': row['source']}])
+                       for row in self.store.search_dialogues(self.identifier, before, cues(original))]
+                neighbors = memory_snippets(original, far + past, notes) + neighbors
+            characters = options.get('characters') or ()
+            cast = cast_context(characters, original, neighbors) if characters else []
+            if cast:
+                neighbors = cast + neighbors
+            character_options = {'characters': characters} if characters else {}
+            matching = {term: target for term, target in glossary.items() if term.casefold() in original.casefold()}
+            try:
+                model = None
+                if original in matching:
+                    output = matching[original]
+                    region['translation_engine'] = 'Glosario de la obra'
+                else:
+                    model = self.model(options, source, options['target'])
+                    output = model.translate(original, source, options['target'], neighbors, matching, **character_options)
+                    if model.backend == 'marian':
+                        region['translation_engine'] = 'OPUS-MT (ligero)'
+                    else:
+                        region['translation_engine'] = model.model_path.name
+                problems, evidence = model_review(original, output, matching, model, options['target'])
+                region.update(initial_translation=output, translation=output, translated_from=original,
+                              review=problems, name_evidence=evidence)
+                context[current_index] = (*current, original, contextual_translation(region))
+                retry = region.pop('request_alternative', False)
+                if retry and original not in matching and model.backend == 'marian':
+                    region['review'].append('Las alternativas contextuales requieren un modelo GGUF cargado.')
+                if ((retry or (problems and not evidence and options['mode'] == 'quality')) and original not in matching
+                        and model.backend != 'marian'):
+                    try:
+                        alternate = model.translate(original, source, options['target'], cast, matching, **character_options)
+                        region['alternative'] = alternate
+                        alternative_flags, alternative_evidence = model_review(original, alternate, matching, model, options['target'])
+                        if alternate and not evidence and len(alternative_flags) < len(problems):
+                            region.update(translation=alternate, review=alternative_flags, name_evidence=alternative_evidence)
+                            context[current_index] = (*current, original, contextual_translation(region))
+                    except TranslationError:
+                        region['review'].append('La traducción alternativa no respondió.')
+            except TranslationResourceError:
+                raise
+            except TranslationError as exc:
+                if self.translator is None or not self.translator.pid:
+                    raise
+                region['review'] = [f'Traducción pendiente ({type(exc).__name__}).']
+            self.save(page, regions=page['regions'])
+        self.save(page, phase='translated')
+
+    def review(self, page, options):
+        if page['phase'] not in ('translated', 'revising'):
+            return
+        candidates = [region for region in page['regions'] if region.get('review') and region.get('translation')
+                      and not region.get('manual_translation') and not region.get('skip') and not excluded(region, options)
+                      and not region.get('reviewer') and not region.get('name_evidence')
+                      and region.get('translation_engine', '').endswith('.gguf')]
+        if not candidates or not options.get('reviewer_enabled', False) or options['mode'] != 'quality':
+            if page['phase'] == 'revising':
+                self.save(page, phase='translated')
+            return
+        self.save(page, phase='revising')
+        config = {'threads': 2, 'reviewer_context_tokens': 1536, 'reviewer_memory_floor_mib': 4300}
+        reviewer = Reviewer(config)
+        self.close_model()
+        if not reviewer.installed or self.monitor.sample()['ram_free'] < config['reviewer_memory_floor_mib']:
+            self.save(page, phase='translated')
+            return
+        glossary = self.store.glossary(self.identifier)
+        snippets = self.context(page, options)
+        self.store.status(self.identifier, 'running', ('running',), f'{reviewer.model_path.name} · revisión experimental')
+        try:
+            with reviewer:
+                for region in candidates[:4]:
+                    self.check()
+                    before = region['translation']
+                    nearby = [text for n, region_id, text, _ in snippets if (n, region_id) != (page['number'], region['id'])][:6]
+                    result = reviewer.review(region['original'], before, region.get('alternative'),
+                                             region.get('language') or 'auto', options['target'], nearby, glossary)
+                    original = region['original']
+                    relevant = {term: target for term, target in glossary.items() if term.casefold() in original.casefold()}
+                    problems = review_flags(original, result['translation'], relevant) if options['target'] == 'es' else []
+                    if result['verified'] and len(problems) <= len(region['review']):
+                        region['translation'] = result['translation']
+                        region['review'] = problems + ['Cambio del revisor experimental. Comprueba su justificación.']
+                    region['reviewer'] = result
+                    self.save(page, regions=page['regions'])
+        except TranslationError:
+            pass
+        self.save(page, phase='translated')
+
+    def render(self, page, image=None):
+        if page['phase'] not in ('translated', 'rendering'):
+            return
+        self.save(page, phase='rendering')
+        location = self.store.illustration(self.identifier) / f"{page['number']:05d}-{uuid.uuid4().hex[:10]}.png"
+        try:
+            original = image if image is not None else self.load(page['ref'])
+            needed = original.width * original.height * 4 + 64 * 1024**2
+            if shutil.disk_usage(location.parent).free < needed:
+                self.save(page, phase='error', warnings=['Falta espacio para guardar la página. Libera almacenamiento y reintenta.'])
+                return
+            options = self.store.project(self.identifier)['options']
+            layers = [region | {'skip': True} if excluded(region, options) else region for region in page['regions']]
+            pending_repair = [r for r in layers if r.get('repair_complex') and not r.get('skip') and r.get('translation')]
+            resource_warnings = []
+            if pending_repair:
+                self.close_model()
+                if self.monitor.sample()['ram_free'] < 3000:
+                    layers = [region | {'repair_complex': False, 'complex_repair': False} for region in layers]
+                    resource_warnings = [f"{region['id']}: reconstrucción neuronal en espera por la RAM disponible." for region in pending_repair]
+            output, warnings = imaging.render_page(original, layers, target_language=options['target'])
+            if 0 < len(layers) < 4:
+                unread = imaging.unread_balloon_count(original, layers)
+                if unread:
+                    warnings.append(f'El control de cobertura detectó {unread} posible(s) globo(s) con texto sin OCR.')
+            imaging.save_png(output, location)
+        except SourceChanged:
+            raise
+        except Exception as exc:
+            self.save(page, phase='error', warnings=[f'Falló la edición gráfica ({type(exc).__name__}).'])
+            return
+        warnings = list(warnings)
+        warnings.extend(resource_warnings)
+        if not page['regions']:
+            warnings.append('OCR sin texto. Revisa si se omitió alguna región.')
+        for region in layers:
+            if region.get('skip'):
+                continue
+            warnings.extend(f"{region['id']}: {warning}" for warning in region.get('review', ()))
+            if not region.get('translation') and not region.get('skip'):
+                warnings.append(f"{region['id']}: traducción pendiente.")
+        try:
+            notices = ('Tipo de texto sin confirmar.', 'Texto sobre una ilustración.')
+            blocking = any(not warning.partition(': ')[2].startswith(notices) for warning in warnings)
+            self.save(page, phase='review' if blocking else 'done', translated_image=str(location), warnings=warnings)
+        except PageChanged:
+            location.unlink(missing_ok=True)
+            raise
+
+    def run(self):
+        if not self.store.status(self.identifier, 'running', ('queued',)):
+            return
+        started = time.monotonic()
+        status = 'done'
+        message = ''
+        try:
+            self.validate_source()
+            while True:
+                options = self.check()
+                pending = self.store.next_page(self.identifier)
+                if pending is None:
+                    pages = self.store.pages(self.identifier)
+                    if any(p['phase'] == 'error' for p in pages):
+                        status, message = 'error', 'Hay páginas con error. Puedes reintentarlas.'
+                    elif any(p['phase'] == 'review' for p in pages):
+                        status = 'review'
+                    break
+                page = self.store.page(self.identifier, pending)
+                stamp = time.monotonic()
+                try:
+                    self.recognize(page, options)
+                    self.check()
+                    self.translate(page, options)
+                    self.check()
+                    self.review(page, options)
+                    self.check()
+                    self.render(page)
+                    self.save(page, elapsed=page['elapsed'] + time.monotonic() - stamp)
+                except PageChanged:
+                    continue
+        except (ResourcePause, TranslationResourceError) as exc:
+            status, message = 'paused', str(exc)
+        except Interrupted:
+            status = 'paused'
+        except SourceChanged:
+            status, message = 'error', 'El original falta o cambió. Restaura el mismo archivo para conservar la alineación.'
+        except TranslationError as exc:
+            status, message = 'error', str(exc)
+        except Exception as exc:
+            status, message = 'error', f'El procesamiento se interrumpió ({type(exc).__name__}).'
+        finally:
+            self.close_model()
+            current = self.store.project(self.identifier)['status']
+            if current == 'stopping':
+                status, message = 'stopped', ''
+            elif current == 'pausing':
+                status, message = 'paused', self.store.project(self.identifier)['message'] if not message else message
+            self.store.status(self.identifier, status, ('running', 'pausing', 'stopping'), message,
+                              seconds=time.monotonic() - started)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('project')
+    args = parser.parse_args()
+    lower_priority()
+    Work(Store(), args.project).run()
+
+
+if __name__ == '__main__':
+    main()

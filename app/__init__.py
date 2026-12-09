@@ -1,0 +1,1 @@
+"""Manga Translation Studio."""

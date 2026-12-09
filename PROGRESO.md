@@ -1,0 +1,45 @@
+# Avance del proyecto
+
+## 8 de diciembre de 2026
+
+- Se diagnosticó Windows 10 IoT Enterprise LTSC x64, Ryzen 5 3400G, GTX 1650 de 4 GiB y 16 GiB de RAM. Python del sistema era de 32 bits. El intérprete x64 y sus dependencias viven en el directorio del proyecto.
+- Se instalaron y verificaron OCR en CPU, llama.cpp en CPU y Vulkan, Hy‑MT3 1.8B Q4_K_M y dos pares locales OPUS‑MT INT8. El GGUF dio respuestas válidas en CPU. Vulkan reconoció la GPU y se detuvo bajo presión de RAM antes de terminar una traducción.
+- Se implementaron cola persistente, puntos de control por región, visualización progresiva, comparación, editor, glosario, notas narrativas, monitor, recuperación y exportación.
+- Se verificaron los formatos de entrada principales, OCR japonés e inglés, composición segura, exportación, edición concurrente y pausa con material sintético. Las mediciones, los comandos de repetición y el estado por criterio están en [Pruebas](docs/PRUEBAS.md).
+- El perfil Automático usa un motor pequeño cuando el margen de RAM impide lanzar el GGUF. Esta decisión permite seguir trabajando con otras aplicaciones y conserva la opción de exigir el modelo contextual desde Ajustes.
+
+## 9 de diciembre de 2026
+
+- Hy‑MT3 completó el PDF sintético en CPU y en Vulkan. Vulkan mantuvo al menos 897 MiB de VRAM libre en la ejecución exitosa y regresó a aproximadamente el nivel previo. Hy‑MT3 conservó una referencia contextual a la llave en dos regiones de páginas distintas.
+- OPUS‑MT sigue operativo con menos margen de RAM. Una prueba encontró una frase omitida en un globo inglés. La segmentación nueva y la verificación de todas las partes resolvieron esa omisión. El modelo ligero sigue necesitando revisión de pronombres y contexto.
+- Se añadió el revisor experimental Qwen3.5 2B con evidencia validada, carga separada y activación opcional. Sus resultados justifican conservar las alertas lingüísticas existentes.
+- Se resolvió una carrera de Windows entre el lanzador de Python y la propiedad del proceso. El trabajador se inicia con el intérprete x64 directo, dentro del mismo entorno virtual. El arranque y la limpieza de procesos se comprobaron fuera de pantalla.
+- Se añadieron deslizador, vista doble, ajuste de tipografía, miniaturas cargadas bajo demanda, candidatos de viñeta y OCR secundario opcional de Windows.
+- Se comprobó la pausa durante inferencia Vulkan y enmascarado. La reanudación reutilizó el diálogo y el PNG confirmados. Una interrupción brusca en una obra sintética de 18 páginas conservó la primera página y permitió terminar la exportación.
+- Los ocho idiomas secundarios pasaron sus pruebas de OCR y generaron una traducción al español. Se documentaron dos fallos de contenido en la comparación de los ocho diálogos.
+- Los escaneos PDF compatibles conservan sus píxeles nativos. Las páginas con contenido adicional se rasterizan. Se añadió composición horizontal con verificación de fuentes locales para otros alfabetos.
+- Las obras admiten navegación por capítulos a partir de las carpetas y los marcadores PDF. Se añadió MI-GAN opcional por región y se comprobó que la reparación de un fondo sintético preserva los píxeles fuera de la máscara.
+- Se corrigió el mensaje de OPUS‑MT para la consola de Windows. El instalador verificó los complementos, el revisor opcional y el entorno sin volver a descargar los componentes válidos.
+
+## Pendiente de validación o desarrollo
+
+- Recorrido contextual completo de una obra larga y una muestra más amplia de calidad comparativa.
+- Validación prolongada de los límites de Windows y del presupuesto de VRAM con diferentes cargas.
+- Mayor cobertura de idiomas secundarios, destinos distintos de español y detección en globos con mezcla de idiomas en la misma línea.
+- Detección semántica de personajes, escenas y onomatopeyas en una obra. Las viñetas y algunos tipos de texto tienen candidatos geométricos. La memoria extrae declaraciones explícitas y requiere notas editoriales para relaciones y escenas complejas.
+- Validación de la reconstrucción neuronal en ilustraciones reales, tipografía editorial más avanzada y análisis detallado de omisiones, género y coherencia.
+- Prueba prolongada de varias horas y validación del conjunto de una obra real.
+
+## Correcciones tras la primera prueba del usuario
+
+- Una copia local de la obra permitió reproducir el uso de OPUS-MT en máxima calidad, la pausa al intentar cargar GGUF en el siguiente recorte y la tipografía ajustada al rectángulo OCR. La lectura del estado guardado se hizo en modo de solo lectura.
+- Máxima calidad en Automático conserva GGUF y comprueba la reserva de arranque solamente al abrir el modelo. El OCR breve con baja confianza queda para revisión y el siguiente diálogo avanza.
+- La rotulación adopta Comic Neue, usa la forma interior del globo y mejora la limpieza de halos sin tocar la ilustración. **Recomponer página** aplica el diseño a un resultado existente.
+- Se añadieron verificaciones para destinatarios y lecturas de nombres japoneses. La obra completa y otros casos de traducción editorial siguen pendientes de revisión. Consulta las [mediciones del caso real](docs/PRUEBAS.md#corrección-de-una-pausa-y-del-ajuste-en-un-globo-vertical).
+
+## Reinicio de biblioteca y coherencia entre obras
+
+- La biblioteca permite quitar una obra, vaciar la lista o traducir desde cero. Los intentos anteriores quedan archivados y pueden recuperarse. El reinicio ejecuta otra vez el OCR y la traducción y conserva las fichas confirmadas.
+- Cada obra puede confirmar sus propios nombres, alias, género y tratamiento. Se verificaron los usos de un nombre ambiguo con Hy‑MT3 y se añadieron casos con personajes distintos y con referencias literales. El tratamiento de cortesía japonés tiene una salida neutral cuando falta evidencia del género.
+- Las advertencias de OCR, traducción y limpieza siguen requiriendo atención. Las alertas puramente informativas de clasificación se muestran sin cambiar por sí solas el estado de la página. Un control adicional detecta posibles globos omitidos en páginas con pocos recortes OCR.
+- Se verificó el recorrido de tres páginas reales en una copia local y se documentaron sus resultados y límites. [Pruebas](docs/PRUEBAS.md#reinicio-de-una-obra-cobertura-y-coherencia-de-personajes)

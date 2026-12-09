@@ -1,0 +1,13 @@
+/.runtime/
+/.venv/
+/.data/
+/.backups/
+/models/
+/projects/
+/cache/
+/logs/
+/Doujins para probar traduccion japones e ingles/
+/*.pdf
+__pycache__/
+*.py[cod]
+.pytest_cache/
