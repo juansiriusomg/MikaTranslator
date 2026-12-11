@@ -85,6 +85,10 @@ class StudioTest(unittest.TestCase):
         window.display_mode.setCurrentIndex(window.display_mode.findData('background'))
         self.wait_qt(lambda: getattr(window, 'background_image', None) is not None)
         self.assertNotEqual(window.background_image, window.translated)
+        for requested, stored in ((14, 14), (0, 0), (-1, None)):
+            window.gpu_layers.setValue(requested)
+            window.apply_settings()
+            self.assertEqual(self.store.project(project)['options']['gpu_layers'], stored)
 
     def test_window_import_preview_and_worker_partial_export(self):
         window = Studio(self.store)

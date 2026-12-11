@@ -81,7 +81,7 @@ Cuando Mika identifica un nombre japonés con lectura dudosa, conserva sus carac
 
 El visor **Detecciones** identifica en cian la primera pasada y en naranja las propuestas complementarias. Al apuntar a un polígono puedes ver el texto, el estado y el motivo de descarte cuando está disponible. **Máscaras y rotulación** muestra los contornos de limpieza y el área de las letras. **Fondo reconstruido** permite ver la limpieza antes de colocar la traducción. **Auditoría de página** muestra las zonas que podrían conservar tinta original o contener texto omitido. Para ajustar la limpieza, cambia **Ajuste de máscara** en **Edición**. [Efectos sonoros y texto artístico](EFECTOS_SONOROS.md)
 
-**Ajustes → Modelo japonés–español** aplica un GGUF solo a ese par de idiomas. Los demás idiomas usan el modelo general. Con **Equivalencias de efectos…** puedes confirmar una variante para esta obra y elegir su estilo de adaptación desde **Efectos sonoros**.
+**Ajustes → Modelo japonés–español** aplica un GGUF solo a ese par de idiomas. Los demás idiomas usan el modelo general. **Capas en GPU** permite fijar cuántas capas del traductor carga Vulkan. **Automático** deja decidir al motor y **0** carga los pesos en CPU. Con **Equivalencias de efectos…** puedes confirmar una variante para esta obra y elegir su estilo de adaptación desde **Efectos sonoros**.
 
 Usa **Retraducir** para volver a traducir la región seleccionada o **Alternativa** para solicitar otra propuesta con un modelo GGUF. Guarda primero cualquier cambio de OCR. Estas acciones permiten sustituir una traducción manual en la región seleccionada. **Retraducir página** vuelve a procesar las traducciones automáticas de la página y conserva las correcciones manuales.
 

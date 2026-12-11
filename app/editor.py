@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 import copy
 import uuid
 from pathlib import Path
@@ -222,11 +223,11 @@ class Editor(QWidget):
         self.update_fragment_controls()
         locations = {region['id']: index for index, region in enumerate(regions, 1)}
         self.page_warnings = []
-        for warning in warnings:
+        for warning, count in Counter(warnings).items():
             region_id, _, reason = warning.partition(': ')
             label = f"Región {locations[region_id]} · {reason}" if region_id in locations else warning
-            self.page_warnings.append(label)
-        self.warning_button.setText(f'Ver advertencias ({len(self.page_warnings)})')
+            self.page_warnings.append(f'{label} · {count} avisos' if count > 1 else label)
+        self.warning_button.setText(f'Ver advertencias ({len(warnings)})')
         self.warning_button.setVisible(bool(self.page_warnings))
         self.warnings.clear()
         label = '1 región' if len(regions) == 1 else f'{len(regions)} regiones'

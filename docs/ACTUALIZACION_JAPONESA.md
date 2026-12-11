@@ -55,6 +55,8 @@ Una corrección de vocativos y de atribuciones con evidencia en la misma página
 
 En cinco páginas con colisiones, un reintento de colocación protegiendo las cajas de glifos individuales recuperó cuatro composiciones. Las colisiones bajaron de 14 a 10. Se verificó una coincidencia exacta de los píxeles en las huellas de las 50 regiones que ya se componían correctamente. Los avisos por limpieza insegura se conservaron.
 
+En las primeras 30 páginas comparables, la versión anterior guardó 276 traducciones y el nuevo recorrido guardó 308. La composición más reciente de ese tramo colocó 217. Las traducciones restantes tienen obstáculos de OCR, limpieza o colocación. Los conteos de texto guardado y texto colocado miden fases diferentes.
+
 En otro recorrido local se interrumpió el trabajador tras confirmar la primera página de una obra sintética de tres capítulos. Mika la recuperó como pausada, reanudó y exportó las 18 páginas. La primera imagen conservó sus bytes. El ensayo con OPUS‑MT duró 32,28 s.
 
 ## Recursos revisados

@@ -446,6 +446,10 @@ class Studio(QMainWindow):
         pick_ja.addWidget(button('…', lambda: self.choose_model(self.ja_model)))
         pick_ja.addWidget(button('Restaurar', self.ja_model.clear))
         self.ram_reserve, self.vram_reserve, self.threads, self.context, self.interval = (QSpinBox() for _ in range(5))
+        self.gpu_layers = QSpinBox()
+        self.gpu_layers.setRange(-1, 200)
+        self.gpu_layers.setSpecialValueText('Automático')
+        self.gpu_layers.setToolTip('Limita las capas que el traductor carga en la GPU. Cero carga los pesos en CPU.')
         self.context_window = QSpinBox()
         self.context_window.setRange(0, 5)
         self.context_window.setSpecialValueText('Según el perfil')
@@ -458,7 +462,8 @@ class Studio(QMainWindow):
         self.interval.setSuffix(' s')
         for name, item in (('Origen', self.source_language), ('Destino', self.target_language), ('Lectura', self.direction),
                            ('Motor', self.backend), ('Modelo GGUF', pick), ('Modelo japonés–español', pick_ja), ('Reserva RAM', self.ram_reserve),
-                           ('Reserva VRAM', self.vram_reserve), ('Hilos', self.threads), ('Contexto', self.context),
+                           ('Reserva VRAM', self.vram_reserve), ('Capas en GPU', self.gpu_layers),
+                           ('Hilos', self.threads), ('Contexto', self.context),
                            ('Páginas vecinas', self.context_window), ('Efectos sonoros', self.sfx_preference), ('Muestreo', self.interval)):
             form.addRow(name, item)
         layout.addLayout(form)
@@ -503,6 +508,8 @@ class Studio(QMainWindow):
             widget.setValue(options.get(name) or 0)
         self.model.setText(options.get('model_path') or '')
         self.ja_model.setText(options.get('ja_model_path') or '')
+        layers = options.get('gpu_layers')
+        self.gpu_layers.setValue(-1 if layers is None else layers)
         settings = self.store.settings()
         self.notifications.setChecked(settings.get('notifications', True))
         self.secondary_ocr.setChecked(options.get('secondary_ocr', False))
@@ -553,6 +560,7 @@ class Studio(QMainWindow):
         result = {'source': self.source_language.currentData(), 'target': self.target_language.currentData(),
                   'direction': self.direction.currentData(), 'backend': self.backend.currentData(), 'model_path': self.model.text(),
                   'ja_model_path': self.ja_model.text(),
+                  'gpu_layers': self.gpu_layers.value() if self.gpu_layers.value() >= 0 else None,
                   'sfx_preference': self.sfx_preference.currentData(),
                   'secondary_ocr': self.secondary_ocr.isChecked(),
                   'reviewer_enabled': self.reviewer_enabled.isChecked(),
