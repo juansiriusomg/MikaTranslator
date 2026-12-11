@@ -38,6 +38,39 @@ def excluded(region, options):
     return key is not None and not options.get(key, True)
 
 
+
+_WEAK_ART_OCR_WARNING = ('OCR breve con baja confianza sobre una ilustración. Se conservó el recorte original. '
+                         'Corrige el OCR o usa Retraducir en esa región.')
+
+
+def weak_art_ocr(region, options, glossary):
+    """Avoid treating a tiny unsupported Latin reading as Japanese outside a balloon."""
+    if (options.get('source') != 'ja' or region.get('language') != 'ja'
+            or region.get('kind') != 'art_text' or region.get('background') != 'complex'
+            or region.get('panel_id') is not None or region.get('detected_style')
+            or region.get('manual') or region.get('manual_translation') or 'request_alternative' in region
+            or len(region.get('glyph_boxes') or ()) != 1):
+        return False
+    confidence = region.get('confidence')
+    original = (region.get('original') or '').strip()
+    if (not isinstance(confidence, (int, float)) or not 0 <= confidence < .55 or not re.fullmatch(r'[ -~]{1,4}', original)
+            or not any(character.isalnum() for character in original)):
+        return False
+    raw = region.get('raw_ocr', region.get('original'))
+    if (raw != region.get('original') or original in glossary or original in (options.get('sfx_overrides') or {})):
+        return False
+    folded = original.casefold()
+    if any(value.casefold() == folded for record in (options.get('characters') or ())
+           for value in (record.get('name') or '', *record.get('aliases', ()))):
+        return False
+    alternate = (region.get('ocr_candidate') or '').strip()
+    return alternate.casefold() != folded
+
+
+def _retained_weak_ocr(region):
+    return not region.get('translation') and _WEAK_ART_OCR_WARNING in (region.get('review') or ())
+
+
 def review_flags(original, translated, glossary=None):
     if not translated.strip():
         return ['Traducción vacía.']
@@ -241,7 +274,9 @@ class Work:
             return
         self.save(page, phase='ocr', regions=regions, diagnostics={'detection': detection})
 
-    def context(self, page, options):
+    def context(self, page, options, glossary=None):
+        if glossary is None:
+            glossary = self.store.glossary(self.identifier)
         radius = options.get('window') or PROFILES[options['mode']]['window']
         numbers = self.store.nearby_pages(self.identifier, page['number'] - radius, page['number'] + radius)
         nearby = []
@@ -249,7 +284,7 @@ class Work:
             candidate = page if number == page['number'] else self.store.page(self.identifier, number)
             self.recognize(candidate, self.check())
             for region in candidate['regions']:
-                if region.get('original'):
+                if region.get('original') and not weak_art_ocr(region, options, glossary):
                     nearby.append((candidate['number'], region['id'], source_with_readings(region), contextual_translation(region)))
         return nearby
 
@@ -260,15 +295,25 @@ class Work:
         if not page['regions']:
             self.save(page, phase='translated', warnings=['OCR sin texto. Revisa si se omitió alguna región.'])
             return
-        context = self.context(page, options)
         glossary = self.store.glossary(self.identifier)
+        context = self.context(page, options, glossary)
         notes = self.store.narrative_notes(self.identifier, page['number'])
         automatic_notes = []
         for entry in self.store.page_memory(self.identifier, page['number'] - 1):
             automatic_notes.extend({'kind': cue['kind'], 'description': f"P. {entry['page']}: {cue['evidence']}"}
                                    for cue in entry['observations'])
         notes.extend(automatic_notes[:12])
-        past = self.store.prior_dialogues(self.identifier, max(1, page['number'] - (options.get('window') or PROFILES[options['mode']]['window'])))
+        before = max(1, page['number'] - (options.get('window') or PROFILES[options['mode']]['window']))
+        past = []
+        omitted = set()
+        for number, records in self.store.prior_dialogues(self.identifier, before):
+            filtered = []
+            for record in records:
+                if weak_art_ocr(record, options, glossary):
+                    omitted.add((number, record['id']))
+                else:
+                    filtered.append(record)
+            past.append((number, filtered))
         for region in page['regions']:
             options = self.check()
             original = region.get('original', '').strip()
@@ -276,6 +321,14 @@ class Work:
             if region.get('manual_translation') or region.get('skip') or not original:
                 continue
             if excluded(region, options):
+                continue
+            if weak_art_ocr(region, options, glossary):
+                if not _retained_weak_ocr(region):
+                    for key in ('initial_translation', 'translation', 'translated_from', 'translation_engine',
+                                'alternative', 'reviewer', 'name_evidence', 'model_draft', 'refresh_translation'):
+                        region.pop(key, None)
+                    region['review'] = [_WEAK_ART_OCR_WARNING]
+                    self.save(page, regions=page['regions'])
                 continue
             if region.get('translated_from') == original and not region.get('refresh_translation') and (
                     region.get('translation') or region.get('sfx_hold')):
@@ -294,7 +347,9 @@ class Work:
                 self.save(page, regions=page['regions'])
                 continue
             current = (page['number'], region['id'])
-            current_index = next((n for n, segment in enumerate(context) if segment[:2] == current), 0)
+            current_index = next((n for n, segment in enumerate(context) if segment[:2] == current), len(context))
+            if current_index == len(context):
+                context.append((*current, source_with_readings(region), contextual_translation(region)))
             start = max(0, current_index - 4)
             end = min(len(context), current_index + 5)
             neighbors = []
@@ -306,7 +361,8 @@ class Work:
             if options['mode'] in ('quality', 'night'):
                 before = page['number'] - (options.get('window') or PROFILES[options['mode']]['window'])
                 far = [(row['page'], [{'original': row['source']}])
-                       for row in self.store.search_dialogues(self.identifier, before, cues(original))]
+                       for row in self.store.search_dialogues(self.identifier, before, cues(original))
+                       if (row['page'], row['region']) not in omitted]
                 neighbors = memory_snippets(original, far + past, notes) + neighbors
             if options['target'] == 'es' and source in ('ja', 'unknown', 'auto') and region.get('kind') in ('sfx', 'art_text'):
                 if self.translate_sfx(region, original, source, neighbors, options):
@@ -320,7 +376,7 @@ class Work:
             model_source = source_with_readings(region).strip() if source == 'ja' else original
             if source == 'ja' and options['target'] == 'es' and characters:
                 from .japanese import nearby_character_evidence
-                same_page = [source_with_readings(candidate) for candidate in page['regions'] if candidate['id'] != region['id']]
+                same_page = [text for number, rid, text, _ in context if number == page['number'] and rid != region['id']]
                 neighbors = nearby_character_evidence(model_source, same_page, characters) + neighbors
             cast = cast_context(characters, original, neighbors, roles=region) if characters else []
             if cast:
@@ -423,7 +479,7 @@ class Work:
             self.save(page, phase='translated')
             return
         glossary = self.store.glossary(self.identifier)
-        snippets = self.context(page, options)
+        snippets = self.context(page, options, glossary)
         self.store.status(self.identifier, 'running', ('running',), f'{reviewer.model_path.name} · revisión experimental')
         try:
             with reviewer:
@@ -457,7 +513,8 @@ class Work:
                 self.save(page, phase='error', warnings=['Falta espacio para guardar la página. Libera almacenamiento y reintenta.'])
                 return
             options = self.store.project(self.identifier)['options']
-            layers = [region | {'skip': True} if excluded(region, options) or region.get('sfx_hold') else region
+            layers = [region | {'skip': True} if excluded(region, options) or region.get('sfx_hold')
+                      or _retained_weak_ocr(region) else region
                       for region in page['regions']]
             pending_repair = [r for r in layers if (r.get('repair_complex') or r.get('complex_repair'))
                               and not r.get('skip') and r.get('translation')]
@@ -486,7 +543,7 @@ class Work:
         if not page['regions']:
             warnings.append('OCR sin texto. Revisa si se omitió alguna región.')
         for region in layers:
-            if region.get('skip') and not region.get('sfx_hold'):
+            if region.get('skip') and not (region.get('sfx_hold') or _retained_weak_ocr(region)):
                 continue
             warnings.extend(f"{region['id']}: {warning}" for warning in region.get('review', ()))
             if not region.get('translation') and not region.get('skip'):
