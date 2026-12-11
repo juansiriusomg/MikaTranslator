@@ -434,6 +434,31 @@ class ImagingSafetyTests(unittest.TestCase):
         self.assertFalse(changes[435:447, 472:484].any())
         self.assertIsNone(ImageChops.difference(page, render_page(page, [region | {"skip": True}])[0]).getbbox())
 
+    def test_blocked_japanese_balloon_reflows_without_touching_the_neighbor(self):
+        try:
+            font = japanese_font(31)
+        except FileNotFoundError as error:
+            self.skipTest(str(error))
+        with Image.new("RGB", (660, 810), "#606060") as page:
+            draw = ImageDraw.Draw(page)
+            draw.ellipse((145, 52, 538, 751), fill="white", outline="black", width=5)
+            for index, character in enumerate("話してない"):
+                draw.text((431, 176 + 40 * index), character, font=font, fill="black", anchor="mm")
+            draw.text((347, 453), "メモ", font=font, fill="black", anchor="mm")
+            target = {"id": "target", "box": [392, 154, 471, 531], "glyph_boxes": [[392, 154, 471, 531]],
+                      "kind": "dialogue", "language": "ja", "vertical": True, "confidence": .98,
+                      "original": "話してない", "translation": "Aún no te lo he contado."}
+            for right, succeeds in ((408, True), (427, False)):
+                with self.subTest(right=right):
+                    bounds = (286, 310, right, 597)
+                    neighbor = {"id": "neighbor", "box": bounds, "glyph_boxes": [bounds], "skip": True}
+                    trace = {}
+                    with closing(render_page(page, [neighbor, target], target_language="es", trace=trace)[0]) as rendered:
+                        self.assertEqual(rendered.crop(bounds).tobytes(), page.crop(bounds).tobytes())
+                        self.assertEqual([entry["region_id"] for entry in trace["render"]], ["target"] if succeeds else [])
+                        if not succeeds:
+                            self.assertEqual(rendered.tobytes(), page.tobytes())
+
     def test_accepts_a_pointed_speech_balloon_with_a_bounded_light_interior(self):
         import cv2
 

@@ -18,7 +18,7 @@ import zipfile
 from contextlib import closing
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import islice
+from itertools import chain, islice
 from pathlib import Path, PurePosixPath
 from threading import Lock
 
@@ -1663,7 +1663,8 @@ def _wrap_units(paragraph: str) -> list[str]:
     return _cjk_chunks(paragraph) if _CJK_GLYPH.search(paragraph) else [f" {word}" for word in paragraph.split()]
 
 
-def _balloon_space(image: Image.Image, box: Box, glyphs: list[Box], neighbors: list[Box], enclosures, scale):
+def _balloon_space(image: Image.Image, box: Box, glyphs: list[Box], neighbors: list[Box], enclosures, scale,
+                   *, clip_neighbors: bool = False):
     shape = _matching_enclosure([box, *glyphs], scale, enclosures)
     if shape is None:
         return None
@@ -1684,10 +1685,12 @@ def _balloon_space(image: Image.Image, box: Box, glyphs: list[Box], neighbors: l
         return None
     center = round(core["m10"] / core["m00"]), round(core["m01"] / core["m00"])
     for left, top, right, bottom in neighbors:
-        if _box_overlaps(bounds, (left, top, right, bottom)) and interior[
-            max(0, top - y0):bottom - y0, max(0, left - x0):right - x0
-        ].any():
-            return None
+        if _box_overlaps(bounds, (left, top, right, bottom)):
+            blocked = interior[max(0, top - y0):bottom - y0, max(0, left - x0):right - x0]
+            if clip_neighbors:
+                blocked.fill(False)
+            elif blocked.any():
+                return None
 
     # Keep dark details in the balloon outside the text that OCR actually found.
     light = np.asarray(image.crop(bounds).convert("L")) >= 185
@@ -1849,6 +1852,18 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
     return None
 
 
+def _reflow_balloon(text, space, region, image_size, target_language, neighbors):
+    height, width = space[1].shape
+    dx, dy = max(5, round(.14 * width)), max(5, round(.14 * height))
+    offsets = ((0, 0), (0, dy), (0, -dy), (dx, 0), (-dx, 0), (dx, dy), (dx, -dy), (-dx, dy), (-dx, -dy))
+    for x, y in offsets:
+        moved = region | {"offset_x": x, "offset_y": y}
+        layout = _typeset_balloon(text, space, moved, image_size, target_language)
+        if layout is not None and not any(_box_overlaps(layout[5], box) for box in neighbors):
+            return layout
+    return None
+
+
 def _typeset(text: str, bounds: Box, region: dict, image_size: tuple[int, int], target_language: str = ""):
     try:
         requested_size = int(region.get("font_size") or 0)
@@ -1902,6 +1917,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
     output = image.convert("RGB")
     warnings = []
     painted = []
+    repaired_areas = []
     session = None
     neural_count = 0
     ctd_count = 0
@@ -1941,8 +1957,12 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         glyphs = [_clip_box(raw, *output.size) for raw in region.get("glyph_boxes") or ()]
         detailed = len(glyphs) > 1 and all(glyphs) and not region.get("manual")
         footprints.append([_expanded(glyph, 2, 2, output.size) for glyph in glyphs] if detailed else [box] if box else [])
-    pending = [(index, False) for index in range(len(regions))]
-    for position, precise in pending:
+    pending = [(index, "initial") for index in range(len(regions))]
+    reflow_candidates = []
+    # Finish the existing placement attempts before trying another position in a blocked balloon.
+    for position, attempt in chain(pending, reflow_candidates):
+        precise = attempt != "initial"
+        reflow = attempt == "reflow"
         region, box = regions[position], boxes[position]
         if region.get("skip"):
             continue
@@ -1958,6 +1978,8 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
 
         if precise:
             neighbors = [glyph for i, group in enumerate(footprints) if i != position for glyph in group] + painted
+            if reflow:
+                neighbors += repaired_areas
         else:
             neighbors = [other for i, other in enumerate(boxes) if i != position and other is not None] + painted
         source_boxes = region.get("glyph_boxes") or ([box] if region.get("original") else [])
@@ -1969,13 +1991,19 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                 sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
                 enclosures = _text_enclosures(np.asarray(sample))
                 scale = np.asarray((image.width / sample.width, image.height / sample.height))
-            space = _balloon_space(image, box, glyphs, neighbors, enclosures, scale)
+            space = _balloon_space(image, box, glyphs, neighbors, enclosures, scale, clip_neighbors=reflow)
+        can_reflow = (not reflow and space is None and target_language == "es" and region.get("language") == "ja"
+                      and region.get("kind") == "dialogue" and not any(region.get(key) for key in
+                          ("manual", "font_size", "offset_x", "offset_y", "repair_complex", "complex_repair")))
         effect = None
         layout = None
         try:
             if space is not None:
-                layout = _typeset_balloon(translated, space, region, output.size, target_language)
-            if layout is None:
+                if reflow:
+                    layout = _reflow_balloon(translated, space, region, output.size, target_language, neighbors)
+                else:
+                    layout = _typeset_balloon(translated, space, region, output.size, target_language)
+            if layout is None and not reflow:
                 bounds = box if region.get("manual") and not region.get("glyph_boxes") else _layout_box(image, box, neighbors)
                 if space is None and region.get("kind") == "sfx":
                     from .art_lettering import layout_effect
@@ -1992,7 +2020,10 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             continue
         collision = f"{label}: el texto se superpone con otra región."
         if effect is None and layout is None:
-            warnings.append(collision if precise else f"{label}: la traducción no cabe con un tamaño legible.")
+            if precise and can_reflow:
+                reflow_candidates.append((position, "reflow"))
+            else:
+                warnings.append(collision if precise else f"{label}: la traducción no cabe con un tamaño legible.")
             continue
 
         footprint = effect.footprint if effect is not None else layout[5]
@@ -2003,7 +2034,9 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             if can_retry:
                 # Keep successful original layouts first. A retry may then use the space between
                 # distinct source glyph boxes without displacing a translation already painted.
-                pending.append((position, True))
+                pending.append((position, "precise"))
+            elif can_reflow:
+                reflow_candidates.append((position, "reflow"))
             else:
                 warnings.append(collision)
             continue
@@ -2036,12 +2069,18 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             tones.append(patch[3])
 
         if len(patches) != len(glyphs):
+            if reflow:
+                warnings.append(collision)
+                continue
             warning = "se conservó el texto original porque la limpieza requiere revisión."
             warnings.append(f"{label}: {warning} {repair_failure}".strip())
             continue
         if precise and any(_mask_reaches_box(patch_box, mask, other)
                            for patch_box, _, mask, _ in patches for other in neighbors):
-            warnings.append(collision)
+            if can_reflow:
+                reflow_candidates.append((position, "reflow"))
+            else:
+                warnings.append(collision)
             continue
         if neural_count > before_repairs:
             assisted = " usando una máscara de CTD" if ctd_count > before_ctd else ""
@@ -2051,6 +2090,10 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warnings.append(f"{label}: se colocó la traducción sobre la imagen original sin borrar contenido.")
         for patch_box, patch, mask, _ in patches:
             output.paste(patch, patch_box[:2], mask)
+            local = mask.getbbox()
+            if local is not None:
+                left, top = patch_box[:2]
+                repaired_areas.append((left + local[0], top + local[1], left + local[2], top + local[3]))
         if background_only:
             painted.append(footprint)
             continue
