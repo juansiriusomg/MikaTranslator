@@ -80,4 +80,6 @@ En otro recorrido local se interrumpió el trabajador tras confirmar la primera 
 
 Las reglas y los ejemplos de trabajo de Codex se incluyen como skills del proyecto. [Traducción japonesa](../.agents/skills/japanese-manga-translation/SKILL.md) · [Procesamiento de efectos](../.agents/skills/manga-sfx-processing/SKILL.md)
 
+La búsqueda comunitaria encontró enfoques con alcances distintos. Revayat documenta pruebas por píxel y rotulación persa, con clientes alojados opcionales. Manga Text Removal combina Comic Text Detector y LaMa en dos entornos de Python. TranslateImage requiere una clave de un servicio externo. Las dos skills de Mika se diseñaron para el flujo local en Windows, con sus propios bancos y sin un servicio remoto. [Revayat](https://github.com/KiaroSama/Revayat-Comic-Skill) · [Manga Text Removal](https://github.com/Arybil/manga-text-removal/blob/main/SKILL.md) · [TranslateImage](https://github.com/translateimage/translate-image-skills#setup)
+
 [Uso](USO.md) · [Efectos sonoros](EFECTOS_SONOROS.md) · [Versiones](VERSIONES.md)
