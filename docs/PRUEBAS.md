@@ -20,6 +20,33 @@ Ejecuta una medición de traducción a la vez. `--reserve-mib` configura la rese
 
 El 9 de diciembre pasaron 38 pruebas automatizadas. También se verificó el arranque `INICIAR.bat` en una instancia Qt fuera de pantalla y la creación de la base en una carpeta aislada. Se inspeccionó la comparación de páginas a 1180 × 830 y se comprobó la interacción del deslizador y de la vista doble.
 
+## Composición automática de producción
+
+### Recorrido guardado de 74 páginas
+
+El diagnóstico de solo lectura de la revisión `ca3d137` contó 861 regiones, 823 con OCR, 806 traducciones activas y 426 composiciones (52,85 % de las traducciones activas). Las 380 traducciones que quedaron fuera de la imagen se repartieron en 298 rechazos de limpieza, 70 colisiones, 9 problemas de tamaño legible y 3 casos de fuente sin cobertura. La auditoría señaló 90 posibles omisiones de texto artístico y 21 de globos. Son candidatos geométricos sujetos a comprobación. El informe incluye la causa registrada para cada región y lee solo los metadatos de SQLite.
+
+### Comparación sobre imágenes sintéticas anotadas
+
+| Banco | `v0.1.0` | `ca3d137` | Producción |
+| --- | ---: | ---: | ---: |
+| Principal | 8/13 | 8/13 | 13/13 |
+| Reserva | — | 3/7 | 7/7 en el primer recorrido |
+
+Los cocientes cuentan traducciones colocadas con el mismo texto y la misma geometría de partida. Se comprobó el SHA‑256 de cada dibujo y sus anotaciones entre revisiones. El banco principal incluye globos blancos, negros, grises y de color, texto fragmentado y contorneado, y fondos de trama y degradado. En producción conservó todos los píxeles de las líneas protegidas y del dibujo fuera de las áreas autorizadas. Los dos efectos contorneados se limpiaron con un error absoluto medio de 0,00 sobre la tinta anotada.
+
+La reserva usó otros textos, ángulos, grosores y fondos. En el primer recorrido detectó dos defectos pese a la colocación. El contorno original del letrero sobre un degradado de color seguía visible y el error sobre la tinta subió de 104,94 a 108,92. En otra imagen, la rotulación cubrió 14 píxeles de una línea protegida. Un reintento específico sobre esos dos dibujos bajó el error del letrero a 0,24 y dejó intactos todos los píxeles de la línea. La prueba compara el fondo limpio conocido con la reconstrucción previa a la rotulación.
+
+```powershell
+$anterior = 'C:\Ruta\actualizacion-integral\Mika Translator'
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_composition audit "$anterior\.data\validacion-jp\studio.db"
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_composition synthetic --engine-root $anterior
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_composition synthetic --automatic-repair
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_composition synthetic --suite holdout --automatic-repair
+```
+
+Para repetir solo los dos casos reparados, añade `--case holdout_colour_sign --case holdout_close_line` al último comando. Para comparar `v0.1.0`, indica una copia de esa revisión en `--engine-root`. `--output` guarda el JSON completo y `--examples` genera comparaciones PNG en un directorio de datos local. Usa destinos nuevos para cada medición. La reconstrucción neuronal utiliza los modelos locales disponibles. [Instalación de modelos](INSTALACION.md)
+
 ## Medición en Windows con el equipo en uso
 
 El PDF de prueba tiene dos páginas escaneadas sintéticas. Contiene un globo inglés de dos oraciones, un diálogo japonés horizontal y otro japonés vertical. Cada medición exitosa incluyó detección, OCR, traducción real, composición y reproducción del PDF exportado. Se comprobó que el archivo original conservó sus bytes. Los tiempos incluyen el arranque y el OCR. Son mediciones de una muestra corta realizada con cargas del equipo que variaron entre ejecuciones.
