@@ -21,9 +21,14 @@
 - Las obras admiten navegación por capítulos a partir de las carpetas y los marcadores PDF. Se añadió MI-GAN opcional por región y se comprobó que la reparación de un fondo sintético preserva los píxeles fuera de la máscara.
 - Se corrigió el mensaje de OPUS‑MT para la consola de Windows. El instalador verificó los complementos, el revisor opcional y el entorno sin volver a descargar los componentes válidos.
 
+## 11 de diciembre de 2026
+
+- La copia de desarrollo procesó las 74 páginas de la selección real y se abrió su PDF de exportación de 74 páginas. La auditoría conservó 72 páginas en revisión. La causa más frecuente que dejó tinta original fue una limpieza incierta.
+- Se compararon modelos de traducción japoneses, se verificó el índice de lecturas y se probó la reconstrucción selectiva con Comic Text Detector y MI‑GAN. El informe documenta diferencias de velocidad, cobertura y calidad, además de la comparación experimental con LaMa. [Actualización japonesa](docs/ACTUALIZACION_JAPONESA.md)
+
 ## Pendiente de validación o desarrollo
 
-- Recorrido contextual completo de una obra larga y una muestra más amplia de calidad comparativa.
+- Segunda obra anotada para medir cobertura, calidad comparativa y falsos positivos en efectos artísticos.
 - Validación prolongada de los límites de Windows y del presupuesto de VRAM con diferentes cargas.
 - Mayor cobertura de idiomas secundarios, destinos distintos de español y detección en globos con mezcla de idiomas en la misma línea.
 - Detección semántica de personajes, escenas y onomatopeyas en una obra. Las viñetas y algunos tipos de texto tienen candidatos geométricos. La memoria extrae declaraciones explícitas y requiere notas editoriales para relaciones y escenas complejas.

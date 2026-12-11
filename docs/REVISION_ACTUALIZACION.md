@@ -1,6 +1,6 @@
 # Revisión de la propuesta de actualización integral
 
-La propuesta del 9 de diciembre de 2026 aborda por separado dos fallos observados en Mika. El texto fuera de los globos puede perderse antes de traducir. Un diálogo bien reconocido puede llegar con el personaje, el sujeto o el destinatario equivocados. La línea base de esta revisión es `v0.1.0`.
+La propuesta del 9 de diciembre de 2026 aborda por separado dos fallos observados en Mika. El texto fuera de los globos puede perderse antes de traducir. Un diálogo bien reconocido puede llegar con el personaje, el sujeto o el destinatario equivocados. La línea base de esta revisión es `v0.1.0`. Los resultados posteriores y el alcance de las pruebas se mantienen en [Actualización japonesa y validación](ACTUALIZACION_JAPONESA.md).
 
 ## Qué cubre la versión actual
 

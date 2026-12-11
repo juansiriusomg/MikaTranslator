@@ -41,6 +41,8 @@ También se probó Koharu HighRes ONNX en CPU sobre la página japonesa de 1000 
 
 Comic Text Detector ONNX se evaluó para proponer máscaras cuando falla la limpieza de fondos. En un recorte sintético con trama, la máscara obtuvo IoU de 0,867 sin recorte y 0,914 al limitarla a la zona de seguridad anotada. Al aplicarla con MI-GAN, el error absoluto medio sobre la tinta bajó de 108,17 a 61,89. Cambiaron 76 píxeles cercanos fuera de la tinta y cero píxeles del dibujo protegido en esa prueba. En el recorte privado de la página 5, el área propuesta quedó dentro de los polígonos OCR. Esa coincidencia geométrica permite evaluar el candidato y deja pendiente verificar su limpieza visual. El detector tardó 3,2–3,8 s por recorte en CPU, con picos muestreados de 601–646 MiB. [Comic Text Detector](https://github.com/dmMaze/comic-text-detector) · [Publicación de pesos](https://github.com/zyddnys/manga-image-translator/releases/tag/beta-0.2.1)
 
+Mika ofrece CTD como complemento de reconstrucción para regiones autorizadas por el usuario. El detector funciona solo si falla la limpieza inicial y hay polígonos OCR. En cuatro regiones de las páginas 5, 19 y 25 se ejercitó la ruta de composición completa. Una obtuvo máscara válida, se reconstruyó y se rotuló. Las otras tres conservaron todos los píxeles. En la región compuesta se comprobó que los cambios quedaron dentro de la máscara o del espacio de rotulación. Esa prueba verifica la composición y la protección del dibujo. La lectura OCR de ese recorte sigue sujeta a revisión.
+
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m tests.quality_vision --repetitions 3
 .\.venv\Scripts\python.exe -X utf8 -m tests.quality_koharu --case japanese_1000 --threads 2
@@ -68,7 +70,7 @@ La prueba requiere al menos 4.700 MiB libres al iniciar cada fase. Busca el peso
 
 ## Evidencia en una obra real
 
-Se usa una copia exacta del PDF, una base de datos separada y PLaMo en CPU. La primera página recuperó seis regiones y produjo «Ve a declararte a Hikaru ahora mismo.». El primer render colocó tres traducciones. La limpieza posterior por componentes aislados colocó las seis y la auditoría no detectó tinta residual en esas regiones. En los ensayos de recomposición de las páginas 3 y 5, las regiones colocadas pasaron respectivamente de 5 a 8 y de 6 a 10. Quedaron problemas de limpieza o posibles omisiones. Los diagnósticos se conservan localmente para comprobar su causa.
+Se usó una copia exacta del PDF, una base de datos separada y PLaMo 2B. La prueba comenzó en CPU y continuó en Vulkan desde sus puntos de control. La primera página recuperó seis regiones y produjo «Ve a declararte a Hikaru ahora mismo.». El primer render colocó tres traducciones. La limpieza posterior por componentes aislados colocó las seis y la auditoría no detectó tinta residual en esas regiones. En los ensayos de recomposición de las páginas 3 y 5, las regiones colocadas pasaron respectivamente de 5 a 8 y de 6 a 10. Quedaron problemas de limpieza o posibles omisiones. Los diagnósticos se conservan localmente para comprobar su causa.
 
 Al pausar el trabajo real tras cinco páginas, la RAM disponible pasó de 2.546 a 5.581 MiB. La reanudación reutilizó lo traducido y continuó desde el punto de control. En otra copia, se verificó que la migración de SQLite del esquema 8 al 9 permite recuperar las 74 páginas de un intento archivado.
 
@@ -86,6 +88,24 @@ La copia alcanzó 34 de 74 páginas antes de otra pausa automática por presión
 
 Tras reanudar, el corte de 40 páginas comparables reunió 408 traducciones guardadas frente a 364 en el intento inicial. Se compusieron 255 regiones en la copia nueva. Hubo 23 apariciones de «Hikaru» asociadas a `光`, cero resultados con «luz» en ese conjunto y cero «señor Kuroda». El intento inicial tenía 12 resultados con «luz» y 11 con «señor Kuroda» en el mismo tramo. La composición visual sigue siendo la principal brecha.
 
+El recorrido completo procesó las mismas 74 páginas seleccionadas en el intento anterior. El PDF fuente contiene 76 páginas y la selección empezaba en la tercera. La prueba completó la ejecución sin errores, con 2 páginas completadas y 72 en revisión. Guardó 812 traducciones activas de 861 regiones y compuso 423. Se exportaron las 74 páginas incluyendo las de revisión y se verificaron con PDFium. El SHA‑256 de la copia fuente coincidió con el del original. El trabajador registró 68 min 9 s acumulados en sus distintas ejecuciones, excluidas las pausas. La última reanudación usó PLaMo 2B con 18 capas en Vulkan.
+
+En el primer recorrido completo, 27 de las 29 traducciones con `光` usaron «Hikaru». Las otras dos usaron «Hikari» en un sujeto sin partícula y un vocativo sin puntuación. El recuento de «luz» en esas regiones y de «señor Kuroda» asociado a `黒田` fue cero. Otro recorte descubrió que `に負ける` había dejado «perdiste a Hikaru», con el sentido de perder a una persona. El control de oponentes explícitos obtuvo «perdiste contra Hikaru» a partir del mismo borrador. Su prueba preservó las pérdidas literales y marcó la frase para revisión cuando un nombre repetido podía cumplir varias funciones.
+
+Se retradujeron tres regiones con PLaMo 2B y los controles nuevos, conservando las otras traducciones de sus páginas.
+
+| Página | Antes | Después |
+| --- | --- | --- |
+| 3 | Como perdiste a Hikaru, ya deberías rendirte. | Como perdiste contra Hikaru, ya deberías rendirte. |
+| 12 | ¿Ves que está frente a la escuela Hikari? | ¿Ves a Hikaru frente a la puerta de la escuela? |
+| 16 | Entonces, vamos a Hikari. | Entonces, Hikaru, vamos. |
+
+Las reglas del sujeto elíptico y vocativo exigieron evidencia independiente de la identidad. Mika la buscó en la página y, en su defecto, en las dos páginas adyacentes. Una mención de la misma grafía como destino impide aplicar la regla. Con los reintentos, 29 de 29 traducciones con `光` conservaron «Hikaru» en esta obra. El banco sintético conserva además los casos en que `光` sí significa «luz».
+
+Se recompusieron en memoria las 32 páginas con avisos de superposición, con y sin el nuevo reintento dentro del globo. El reintento colocó tres diálogos adicionales y redujo las superposiciones de 73 a 70. Se compararon las máscaras y áreas de texto de las 179 colocaciones anteriores y todos sus píxeles coincidieron. Las diferencias de cada página quedaron dentro de las áreas de las incorporaciones. Tras guardar las tres recomposiciones, la validación ajustada contó 426 regiones compuestas, 806 traducciones activas y 72 páginas en revisión. Se verificó también el PDF ajustado de 74 páginas.
+
+Con el OCR de la corrida completa, el filtro de lecturas cortas sin evidencia habría detenido 75 regiones antes de la inferencia. Todas habían recibido traducción automática y ninguna se había compuesto. La regla conserva el recorte con un aviso y se limita a lecturas latinas o numéricas de baja confianza fuera de una viñeta detectada, sobre un fondo complejo y con la obra configurada en japonés. Si existe una coincidencia confirmada en el glosario o reparto, una corrección explícita o una lectura de respaldo coincidente, Mika conserva el flujo normal. El recuento mide el alcance de la regla y deja abierta la identificación visual de cada recorte. En un reintento de la página 37, seis lecturas conservaron su recorte y recibieron el aviso específico. El PNG de esa página coincidió píxel a píxel con el del recorrido previo.
+
 En otro recorrido local se interrumpió el trabajador tras confirmar la primera página de una obra sintética de tres capítulos. Mika la recuperó como pausada, reanudó y exportó las 18 páginas. La primera imagen conservó sus bytes. El ensayo con OPUS‑MT duró 32,28 s.
 
 ## Recursos revisados
@@ -99,7 +119,7 @@ En otro recorrido local se interrumpió el trabajador tras confirmar la primera 
 
 - La lectura de furigana se comprobó con OCR horizontal y vertical. Mika la vincula cuando la caja kana es pequeña y hay una sola base kanji claramente alineada. Las agrupaciones dudosas quedan separadas.
 - El control de máscaras permite ajustar el margen y ver el fondo sin rotulación. La corrección de un efecto puede ajustar estilo, rotación, curvatura o equivalencia. La unión y separación conserva las correcciones de los fragmentos.
-- La suite automatizada pasó 107 pruebas fuera de pantalla. También se comprobó que el visor cargue polígonos, máscaras y el fondo limpio sin abrir ventanas en el escritorio. Queda pendiente cerrar la medición de todas las páginas reales, ampliar la evaluación de onomatopeyas y verificar casos difíciles de reconstrucción.
+- La suite automatizada pasó 129 pruebas fuera de pantalla. El visor cargó polígonos, máscaras y el fondo limpio. La mayor limitación observada en las páginas reales fue la composición sobre fondos complejos, con 304 avisos de limpieza en el primer recorrido completo. Queda pendiente ampliar la evaluación anotada de efectos y reconstrucción.
 
 ## Mantenimiento
 
