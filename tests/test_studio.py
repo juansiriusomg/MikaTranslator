@@ -61,6 +61,21 @@ class StudioTest(unittest.TestCase):
         self.assertTrue(self.store.undo(project, 2, True))
         self.assertEqual(self.store.page(project, 2)['regions'][0]['translation'], 'Revisión')
 
+    def test_running_pressure_reports_the_resource_that_triggered_pause(self):
+        project = self.add('single_pdf')
+        self.store.status(project, 'running')
+        worker = Work(self.store, project)
+        worker.translator = Mock(backend='vulkan')
+        worker.monitor = Mock()
+        worker.monitor.sample.side_effect = [
+            {'ram_free': 2800, 'gpu_temperature': 61, 'vram_free': 231},
+            {'ram_free': 2798, 'gpu_temperature': 62, 'vram_free': 218},
+        ]
+        worker.check()
+        worker.last_sample = 0
+        with self.assertRaisesRegex(ResourcePause, '218 MiB de VRAM libre'):
+            worker.check()
+
     def test_window_inspects_detections_masks_and_clean_background(self):
         project = self.add('english_png')
         regions = [{'id': 'r0001', 'original': 'We found the key. Keep it safe.',

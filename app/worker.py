@@ -95,6 +95,7 @@ class Work:
         self.monitor = Monitor()
         self.repair_cache = RepairCache(self.store.directory / 'reparaciones')
         self.pressure = 0
+        self.pressure_reason = ''
         self.last_sample = 0
         self.source_stats = {}
 
@@ -139,13 +140,22 @@ class Work:
             gpu_active = self.translator is not None and self.translator.backend == 'vulkan'
             # The launch reserve includes the model's allocation. Running protection uses
             # the same critical RAM and recovery margins as the desktop monitor.
-            if ram < 1800 or temp >= 87 or (gpu_active and vram is not None and vram < 300):
+            limits = []
+            if ram < 1800:
+                limits.append(f'{ram} MiB de RAM libre')
+            if temp >= 87:
+                limits.append(f'GPU a {temp} °C')
+            if gpu_active and vram is not None and vram < 300:
+                limits.append(f'{vram} MiB de VRAM libre')
+            if limits:
                 self.pressure += 1
+                self.pressure_reason = ', '.join(limits)
             elif ram >= 2150 and temp <= 82 and (not gpu_active or vram is None or vram >= 450):
                 self.pressure = 0
+                self.pressure_reason = ''
             self.last_sample = now
             if self.pressure >= 2:
-                raise ResourcePause('Pausa automática por presión de recursos.')
+                raise ResourcePause(f'Pausa automática para liberar recursos. Última lectura de presión · {self.pressure_reason}.')
         return options
 
     def close_model(self):

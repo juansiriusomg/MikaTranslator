@@ -29,6 +29,8 @@ En ese menú, **Traducir desde cero…** archiva la versión actual y crea un tr
 
 Al cerrar la aplicación durante el procesamiento, Mika solicita una pausa antes de salir. Si Windows se reinicia o la sesión se interrumpe, al abrir Mika otra vez la obra activa queda **En pausa** con el último estado recuperable. Usa **Reanudar** para continuar. **A la bandeja** oculta la ventana sin interrumpir el trabajo cuando Windows admite la bandeja del sistema.
 
+En una pausa por recursos, el estado de la obra muestra la última lectura que activó la protección. Puede indicar memoria RAM libre, memoria de video libre o temperatura de GPU.
+
 ## Visor y atajos
 
 El selector **Ir a un capítulo…** aparece cuando Mika encuentra capítulos en las carpetas de imágenes, en las rutas del archivo ZIP/CBZ o en los marcadores del PDF. Cada entrada lleva a la primera página importada del capítulo.
