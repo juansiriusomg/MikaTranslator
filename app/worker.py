@@ -377,7 +377,11 @@ class Work:
             if source == 'ja' and options['target'] == 'es' and characters:
                 from .japanese import nearby_character_evidence
                 same_page = [text for number, rid, text, _ in context if number == page['number'] and rid != region['id']]
-                neighbors = nearby_character_evidence(model_source, same_page, characters) + neighbors
+                evidence = nearby_character_evidence(model_source, same_page, characters)
+                if not evidence:
+                    adjacent = [text for number, _, text, _ in context if abs(number - page['number']) == 1]
+                    evidence = nearby_character_evidence(model_source, adjacent, characters)
+                neighbors = evidence + neighbors
             cast = cast_context(characters, original, neighbors, roles=region) if characters else []
             if cast:
                 neighbors = cast + neighbors
