@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 from pathlib import Path
 import re
@@ -47,6 +47,25 @@ def _code(value, default):
     return value if isinstance(value, str) and _DIAGNOSTIC_CODE.fullmatch(value) else default
 
 
+def _attempt_details(attempt, depth=0):
+    clean = {key: value for key, value in attempt.items()
+             if ((key in ("stage", "method", "reason", "backend") and _code(value, None))
+                 or (key == "fragment" and isinstance(value, int)))}
+    if depth < 2:
+        for key in ("candidates", "reconstruction"):
+            if key in attempt:
+                clean[key] = [_attempt_details(item, depth + 1) for item in attempt[key] if isinstance(item, dict)]
+    return clean
+
+
+def _attempt_reasons(attempt):
+    if "reason" in attempt:
+        yield attempt["reason"]
+    for key in ("candidates", "reconstruction"):
+        for item in attempt.get(key, ()):
+            yield from _attempt_reasons(item)
+
+
 def _region_result(region, *, warnings, phase, options, rendered, has_render_trace, composition):
     warning_text = "\n".join(warnings).casefold()
     signals = _codes(warning_text, _LEGACY_SIGNALS)
@@ -80,13 +99,7 @@ def _region_result(region, *, warnings, phase, options, rendered, has_render_tra
             status, reason = "unknown", "legacy_render_unverified"
         else:
             status = "not_composed"
-    attempts = [
-        {key: value for key, value in attempt.items()
-         if ((key in ("stage", "method", "reason") and _code(value, None))
-             or (key == "fragment" and isinstance(value, int)))}
-        for attempt in composition.get("attempts", ())
-        if isinstance(attempt, dict)
-    ]
+    attempts = [_attempt_details(attempt) for attempt in composition.get("attempts", ()) if isinstance(attempt, dict)]
     return {"kind": _code(region.get("kind"), "unknown"), "recognized": recognized,
             "active_translation": active_translation, "status": status, "reason": reason,
             "signals": sorted(signals), "attempts": attempts}
@@ -139,7 +152,7 @@ def measure_pages(pages):
                 kind["composed"] += 1
             reasons[outcome["reason"]] += 1
             signals.update(outcome["signals"])
-            attempts.update(item["reason"] for item in outcome["attempts"] if "reason" in item)
+            attempts.update(reason for item in outcome["attempts"] for reason in _attempt_reasons(item))
     for key in ("regions", "recognized", "active_translation", "composed"):
         stages[key] = sum(kind[key] for kind in by_kind.values())
     proportion = (stages["active_translation_composed"] / stages["active_translation"]
@@ -182,11 +195,12 @@ def _synthetic(args):
     from statistics import median
     import sys
     from time import perf_counter
+    from unittest.mock import patch
 
     import numpy as np
     from PIL import Image
 
-    from tests.composition_fixtures import composition_cases
+    from tests.composition_fixtures import composition_cases, holdout_cases
 
     if args.engine_root:
         implementation = args.engine_root.resolve(strict=True)
@@ -194,14 +208,17 @@ def _synthetic(args):
             raise ValueError("--engine-root debe apuntar a una copia de Mika Translator.")
         sys.path.insert(0, str(implementation))
         sys.dont_write_bytecode = True
-    from app.imaging import render_page
+    from app import imaging
 
+    render_page = imaging.render_page
+    painter = getattr(imaging, "_paint_region_lettering", None)
     accepts = inspect.signature(render_page).parameters
     cases = {}
     if args.examples:
         args.examples.mkdir(parents=True, exist_ok=True)
     selected = set(args.case)
-    for case in composition_cases():
+    fixtures = holdout_cases() if args.suite == "holdout" else composition_cases()
+    for case in fixtures:
         if selected and case.name not in selected:
             case.clean.close()
             case.source.close()
@@ -215,10 +232,20 @@ def _synthetic(args):
                 raise ValueError("Esta revisión no acepta reconstrucción automática en el motor.")
             keywords["automatic_repair"] = True
         timings = []
+        before_lettering = []
+
+        def record_background(page, *values, **arguments):
+            if not before_lettering:
+                before_lettering.append(np.asarray(page).copy())
+            return painter(page, *values, **arguments)
+
         with case.source, case.clean:
             for repetition in range(args.repetitions):
+                retain_background = painter is not None and repetition == args.repetitions - 1
+                observer = patch.object(imaging, "_paint_region_lettering", record_background) if retain_background else nullcontext()
                 started = perf_counter()
-                output, warnings = render_page(case.source, case.regions, **keywords)
+                with observer:
+                    output, warnings = render_page(case.source, case.regions, **keywords)
                 timings.append(perf_counter() - started)
                 if repetition < args.repetitions - 1:
                     output.close()
@@ -227,7 +254,7 @@ def _synthetic(args):
                 changed = np.any(output_pixels != np.asarray(case.source), axis=2)
                 entries = trace.get("render", ())
                 composed = len(entries) if "trace" in accepts else int(changed.any())
-                outcome = [dict(region_id=entry["region_id"], reason=entry["reason"])
+                outcome = [{key: entry[key] for key in ("region_id", "reason", "attempts")}
                            for entry in trace.get("composition", ())]
                 metrics = {
                     "fixture_sha256": case.digest, "expected_regions": len(case.regions),
@@ -236,15 +263,32 @@ def _synthetic(args):
                     "changed_protected_line_pixels": int(np.count_nonzero(changed & case.protected)),
                     "terminal_outcomes": outcome, "warning_count": len(warnings),
                 }
-                if "background_only" in accepts and not args.automatic_repair:
+                background_pixels = None
+                if "trace" in accepts:
+                    outside_render = changed.copy()
+                    for entry in entries:
+                        for name in ("mask_box", "text_box"):
+                            if not entry.get(name):
+                                continue
+                            left, top, right, bottom = entry[name]
+                            outside_render[top:bottom, left:right] = False
+                    metrics["changed_outside_published_boxes"] = int(np.count_nonzero(outside_render))
+                if painter is not None:
+                    background_pixels = before_lettering[0] if before_lettering else output_pixels
+                elif "background_only" in accepts and not args.automatic_repair:
                     with closing(render_page(case.source, case.regions, target_language="es", background_only=True)[0]) as background:
-                        source = np.asarray(case.source).astype(np.int16)
-                        truth = np.asarray(case.clean).astype(np.int16)
-                        background_pixels = np.asarray(background).astype(np.int16)
-                        metrics["initial_ink_mae"] = round(float(np.mean(np.abs(source - truth)[case.ink])), 2)
-                        metrics["cleaned_ink_mae"] = round(float(np.mean(np.abs(background_pixels - truth)[case.ink])), 2)
-                        metrics["cleaned_pixels_outside_ink_support"] = int(np.count_nonzero(
-                            np.any(background_pixels != source, axis=2) & ~case.ink_support))
+                        background_pixels = np.asarray(background)
+                if background_pixels is not None:
+                    source = np.asarray(case.source).astype(np.int16)
+                    truth = np.asarray(case.clean).astype(np.int16)
+                    background_pixels = background_pixels.astype(np.int16)
+                    metrics["initial_ink_mae"] = round(float(np.mean(np.abs(source - truth)[case.ink])), 2)
+                    metrics["cleaned_ink_mae"] = round(float(np.mean(np.abs(background_pixels - truth)[case.ink])), 2)
+                    changed_by_cleanup = np.any(background_pixels != source, axis=2)
+                    metrics["cleaned_pixels_outside_ink_support"] = int(np.count_nonzero(
+                        changed_by_cleanup & ~case.ink_support))
+                    metrics["cleaned_protected_line_pixels"] = int(np.count_nonzero(
+                        changed_by_cleanup & case.protected))
                 if args.examples:
                     with ((args.examples / f"{case.name}.png").open("xb") as artifact,
                           Image.new("RGB", (case.source.width * 2, case.source.height)) as example):
@@ -255,7 +299,7 @@ def _synthetic(args):
     unknown = selected - cases.keys()
     if unknown:
         raise ValueError("Casos no reconocidos: " + ", ".join(sorted(unknown)))
-    return {"cases": cases, "expected_regions": sum(item["expected_regions"] for item in cases.values()),
+    return {"suite": args.suite, "cases": cases, "expected_regions": sum(item["expected_regions"] for item in cases.values()),
             "composed_regions": sum(item["composed_regions"] for item in cases.values())}
 
 
@@ -271,6 +315,7 @@ def main():
     synthetic.add_argument("--engine-root", type=Path)
     synthetic.add_argument("--repetitions", type=int, default=3, choices=range(1, 8))
     synthetic.add_argument("--examples", type=Path)
+    synthetic.add_argument("--suite", choices=("primary", "holdout"), default="primary")
     synthetic.add_argument("--case", action="append", default=[], help="Evaluar únicamente este caso. Se puede repetir.")
     synthetic.add_argument("--automatic-repair", action="store_true")
     synthetic.add_argument("--output", type=Path)

@@ -33,6 +33,11 @@ def _surface(size, texture):
         gray = 115 + 65 * ((x + y) % 14 < 9) + 38 * ((2 * x - y) % 11 < 5)
     elif texture == "gradient":
         gray = 65 + x * 160 // width + (y * 25 // height)
+    elif texture == "diagonal_lattice":
+        gray = 101 + 42 * ((3 * x + y) % 13 < 6) + 56 * ((x - 2 * y) % 9 < 4)
+    elif texture == "tinted_ramp":
+        gray = 76 + x * 132 // width + y * 17 // height
+        return Image.fromarray(np.stack((gray, gray + 13, gray + 22), axis=2).astype(np.uint8))
     else:
         gray = 76 + 62 * ((x // 31 + y // 17) % 2) + 55 * ((x + 2 * y) % 19 < 9)
     return Image.fromarray(np.repeat(gray[:, :, None].astype(np.uint8), 3, axis=2))
@@ -65,7 +70,7 @@ def _surroundings(art, enclosure, color, extent):
 
 def _case(name, original, spanish, *, language="en", kind="dialogue", enclosure="oval", color="white",
           ink="black", stroke_fill=None, texture="", angle=0, fragments=1, size=(760, 440),
-          font_size=49, narrow=False, residual_line=False):
+          font_size=49, narrow=False, residual_line=False, stroke_width=3):
     width, height = size
     extent = (52, 43, width - 53, height - 54) if not narrow else (246, 18, 514, height - 19)
     art = _surface(size, texture)
@@ -97,7 +102,7 @@ def _case(name, original, spanish, *, language="en", kind="dialogue", enclosure=
         with Image.new("L", size) as glyph, Image.new("L", size) as halo:
             ImageDraw.Draw(glyph).text(position, word, fill=255, font=font, anchor="mm")
             ImageDraw.Draw(halo).text(position, word, fill=255, font=font, anchor="mm",
-                                      stroke_width=3 if stroke_fill else 0)
+                                      stroke_width=stroke_width if stroke_fill else 0)
             rotated_glyph = glyph.rotate(angle, Image.Resampling.BICUBIC, center=position) if angle else glyph.copy()
             rotated_halo = halo.rotate(angle, Image.Resampling.BICUBIC, center=position) if angle else halo.copy()
             with rotated_glyph as inner, rotated_halo as outer:
@@ -148,3 +153,24 @@ def composition_cases():
                 language="en", font_size=23, size=(760, 540))
     yield _case("wide_texture", "The station opens early tomorrow morning.", "La estación abre temprano mañana.",
                 kind="art_text", enclosure="outside", size=(1370, 460), texture="screen", font_size=57)
+
+
+def holdout_cases():
+    """Generated separately from the fixtures used to select reconstruction rules."""
+    yield _case("holdout_sharp_dark", "You brought the lantern?", "¿Trajiste el farol?",
+                enclosure="irregular", color="#272b33", ink="white", size=(820, 470), font_size=47)
+    yield _case("holdout_purple_caption", "Before the last train.", "Antes del último tren.", kind="narration",
+                enclosure="rectangle", color="#cdbbe0", ink="#222037", size=(820, 420), font_size=51)
+    yield _case("holdout_oblique_sound", "ガチャ", "¡CLAC!", language="ja", kind="sfx", enclosure="outside",
+                ink="#fffcf4", stroke_fill="#181520", stroke_width=5, angle=-33,
+                texture="diagonal_lattice", size=(820, 440), font_size=71)
+    yield _case("holdout_separate_sound", "ザワザワ", "MURMULLO", language="ja", kind="sfx", enclosure="outside",
+                ink="#191621", stroke_fill="#faf6eb", stroke_width=2, fragments=4, angle=28,
+                texture="diagonal_lattice", size=(840, 470), font_size=76)
+    yield _case("holdout_colour_sign", "GALLERY", "GALERÍA", kind="sign", enclosure="outside",
+                ink="#fcf7ef", stroke_fill="#161621", stroke_width=4,
+                texture="tinted_ramp", size=(810, 430), font_size=75)
+    yield _case("holdout_close_line", "Look at the map.", "Mira el mapa.", kind="art_text", enclosure="outside",
+                ink="#17161b", texture="illustration", residual_line=True, size=(900, 460), font_size=43)
+    yield _case("holdout_narrow_dialogue", "待ってね", "Espérame aquí un momento", language="ja", narrow=True,
+                fragments=4, size=(760, 510), font_size=54)

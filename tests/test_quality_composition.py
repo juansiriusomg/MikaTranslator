@@ -23,8 +23,10 @@ class CompositionMeasurementTests(unittest.TestCase):
         diagnostics = {
             "render": [{"region_id": "a"}],
             "composition": [{"region_id": "b", "status": "pending", "reason": "resource_deferred",
-                             "attempts": [{"stage": "mask", "fragment": 0, "reason": "mask_excessive"},
-                                          {"stage": "repair", "reason": "resource_deferred", "text": "Cita privada"}]}],
+                             "attempts": [{"stage": "mask", "fragment": 0, "reason": "mask_excessive",
+                                           "candidates": [{"method": "ctd", "reason": "mask_insufficient",
+                                                           "text": "Cita privada"}]},
+                                          {"stage": "repair", "reason": "resource_deferred"}]}],
             "audit": [{"code": "unread_art", "box": [0, 0, 12, 14], "message": "Descripción"}],
         }
         measured = measure_pages([(1, "review", regions, [warning, warning], diagnostics, {})])
@@ -34,7 +36,7 @@ class CompositionMeasurementTests(unittest.TestCase):
         self.assertEqual(measured["stages"]["duplicate_warning_occurrences"], 1)
         self.assertEqual(measured["active_composition_proportion"], .5)
         self.assertEqual(measured["active_unplaced_reasons"], {"resource_deferred": 1})
-        self.assertEqual(measured["attempt_reasons"], {"mask_excessive": 1, "resource_deferred": 1})
+        self.assertEqual(measured["attempt_reasons"], {"mask_excessive": 1, "mask_insufficient": 1, "resource_deferred": 1})
         self.assertEqual(measured["terminal_reasons"]["excluded"], 1)
         self.assertEqual(measured["terminal_reasons"]["missing_source"], 1)
         self.assertEqual(measured["candidate_audit_findings"], {"unread_art": 1})
