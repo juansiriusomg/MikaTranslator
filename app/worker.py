@@ -459,7 +459,8 @@ class Work:
             options = self.store.project(self.identifier)['options']
             layers = [region | {'skip': True} if excluded(region, options) or region.get('sfx_hold') else region
                       for region in page['regions']]
-            pending_repair = [r for r in layers if r.get('repair_complex') and not r.get('skip') and r.get('translation')]
+            pending_repair = [r for r in layers if (r.get('repair_complex') or r.get('complex_repair'))
+                              and not r.get('skip') and r.get('translation')]
             resource_warnings = []
             if pending_repair:
                 self.close_model()

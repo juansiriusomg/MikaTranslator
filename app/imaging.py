@@ -1398,7 +1398,7 @@ def _migan_fill(session, array: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return cleaned
 
 
-def _complex_glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair, mask_margin=0):
+def _complex_glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair, mask_margin=0, mask_fallback=None):
     if min(box[0], box[1], image.width - box[2], image.height - box[3]) < 3:
         return None
     line_w, line_h = box[2] - box[0], box[3] - box[1]
@@ -1414,7 +1414,13 @@ def _complex_glyph_patch(image: Image.Image, box: Box, polygon: list | None, rep
     gray = cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
     foreground = _complex_foreground(gray, allowed)
     if foreground is None:
-        return None
+        candidate = mask_fallback(array, allowed) if mask_fallback is not None and polygon else None
+        if candidate is None:
+            return None
+        unmasked = gray[(allowed > 0) & (candidate == 0)]
+        if unmasked.size == 0:
+            return None
+        foreground = candidate, int(np.median(unmasked))
     mask, brightness = foreground
     mask = _resize_glyph_mask(mask, allowed, mask_margin)
     area = np.count_nonzero(mask)
@@ -1484,7 +1490,7 @@ def _isolated_ink_on_white(array, support, adjustment):
 
 
 def _glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair=None, *, flat_balloon: bool = False,
-                 artistic: bool = False, mask_margin: int = 0, white_islands: bool = False
+                 artistic: bool = False, mask_margin: int = 0, white_islands: bool = False, mask_fallback=None
                  ) -> tuple[Box, Image.Image, Image.Image, int] | None:
     crop = _glyph_crop(image, box, polygon, 6)
     if crop is None:
@@ -1499,7 +1505,7 @@ def _glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair=None
         if islands is not None:
             cleaned, mask, brightness = islands
             return outer, Image.fromarray(cleaned), Image.fromarray(mask), brightness
-        return _complex_glyph_patch(image, box, polygon, repair, mask_margin) if repair is not None else None
+        return _complex_glyph_patch(image, box, polygon, repair, mask_margin, mask_fallback) if repair is not None else None
 
     brightness = _brightness(background)
     gray = cv2.cvtColor(array, cv2.COLOR_RGB2GRAY).astype(np.int16)
@@ -1898,6 +1904,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
     painted = []
     session = None
     neural_count = 0
+    ctd_count = 0
     enclosures = None
     scale = None
     if trace is not None:
@@ -1914,6 +1921,19 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         cleaned = repair_cache.apply(array, mask, run_repair) if repair_cache is not None else run_repair(array, mask)
         neural_count += 1
         return cleaned
+
+    def suggest_complex_mask(array, allowed):
+        nonlocal session, ctd_count
+        from .ctd_mask import CTDMask, DEFAULT_MODEL
+
+        if not DEFAULT_MODEL.is_file():
+            return None
+        session = None
+        with CTDMask() as detector:
+            mask = detector.suggest(array, allowed)
+        if mask is not None:
+            ctd_count += 1
+        return mask
 
     boxes = [_clip_box(region.get("box"), *output.size) for region in regions]
     footprints = []
@@ -1992,6 +2012,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         patches = []
         tones = []
         before_repairs = neural_count
+        before_ctd = ctd_count
         repair_failure = ""
         repair = repair_glyphs if region.get("repair_complex") or region.get("complex_repair") else None
         mask_margin = region.get("mask_margin", 0)
@@ -2005,7 +2026,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             try:
                 patch = _glyph_patch(output, line, polygons[j] if j < len(polygons) else None, repair,
                                      flat_balloon=space is not None, artistic=artistic, mask_margin=mask_margin,
-                                     white_islands=white_islands)
+                                     white_islands=white_islands, mask_fallback=suggest_complex_mask if repair else None)
             except _InpaintError as error:
                 repair_failure = str(error)
                 break
@@ -2023,7 +2044,8 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warnings.append(collision)
             continue
         if neural_count > before_repairs:
-            warnings.append(f"{label}: se reconstruyó el fondo con MI-GAN. Revisa el resultado.")
+            assisted = " usando una máscara de CTD" if ctd_count > before_ctd else ""
+            warnings.append(f"{label}: se reconstruyó el fondo con MI-GAN{assisted}. Revisa el resultado.")
         if not glyphs:
             tones.append(int(np.median(np.asarray(image.crop(box).convert("L")))))
             warnings.append(f"{label}: se colocó la traducción sobre la imagen original sin borrar contenido.")
@@ -2066,7 +2088,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                     mask_polygons.append((outline[:, 0] + (left, top)).tolist())
             trace["render"].append({"region_id": label, "mask_box": list(_union(mask_boxes)) if mask_boxes else [],
                                     "mask_polygons": mask_polygons, "text_box": list(footprint),
-                                    "neural_repair": neural_count > before_repairs})
+                                    "neural_repair": neural_count > before_repairs, "ctd_mask": ctd_count > before_ctd})
         painted.append(footprint)
     return output, warnings
 

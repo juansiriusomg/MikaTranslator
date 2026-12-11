@@ -48,6 +48,24 @@ Comic Text Detector ONNX se evaluó para proponer máscaras cuando falla la limp
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -q
 ```
 
+## Comparación de reconstrucción con LaMa
+
+MI‑GAN y LaMa FP32 de Carve recibieron el mismo recorte sintético de 392 × 242 píxeles y las mismas tres máscaras de Comic Text Detector, limitadas al soporte anotado. Para ambos motores se centró el recorte en un lienzo de 512 × 512 píxeles con bordes reflejados, a escala 1:1. La prueba de Comic Text Detector de la sección anterior procesó MI‑GAN a tamaño nativo. El fondo rayado sin texto permite medir el error absoluto medio (MAE) sobre los píxeles de tinta de referencia. Antes de reparar, ese MAE era 108,17 en una escala de 0 a 255.
+
+| Umbral de máscara | Píxeles de máscara | MI‑GAN · MAE / tiempo | LaMa · MAE / tiempo |
+| --- | ---: | ---: | ---: |
+| 0,30 | 5.875 | 48,32 / 2,40 s | 33,46 / 10,62 s |
+| 0,50 | 5.397 | 60,72 / 2,43 s | 47,42 / 11,24 s |
+| 0,70 | 4.905 | 74,31 / 2,53 s | 71,73 / 12,08 s |
+
+La composición aplicó cada resultado solo dentro de su máscara. En los seis renders, el recuento de píxeles modificados fuera de la máscara y en el dibujo protegido fue cero. Con el umbral 0,30, MI‑GAN cambió 21 píxeles oscuros dentro de la máscara y fuera de la tinta de referencia. LaMa cambió 22. Los motores se ejecutaron en procesos sucesivos con hasta dos hilos de CPU. Los picos de RSS muestreados fueron 654 MiB para Comic Text Detector, 371 MiB para MI‑GAN y 590 MiB para LaMa. El mínimo de RAM disponible durante la prueba fue 5.029 MiB.
+
+LaMa dejó menos error sobre la tinta en este recorte. En el umbral 0,30, tardó 4,4 veces lo medido con MI‑GAN. Este ensayo cubre un solo diseño de trama y rotulación. Mika mantiene **MI‑GAN** como motor de reconstrucción ejecutable y conserva **LaMa** para la evaluación aislada. El peso evaluado ocupa 208.044.816 bytes y se comprobó contra el SHA‑256 publicado de la revisión fijada. [LaMa FP32 de Carve](https://huggingface.co/Carve/LaMa-ONNX/blob/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx)
+
+La prueba requiere al menos 4.700 MiB libres al iniciar cada fase. Busca el peso de LaMa en `.data/diagnostico/lama/lama_fp32.onnx` y el de Comic Text Detector en `.data/diagnostico/comic-text-detector/comictextdetector.pt.onnx`. El informe se emite en JSON con métricas por motor y máscara.
+
+    .\.venv\Scripts\python.exe -X utf8 -m tests.quality_repair
+
 ## Evidencia en una obra real
 
 Se usa una copia exacta del PDF, una base de datos separada y PLaMo en CPU. La primera página recuperó seis regiones y produjo «Ve a declararte a Hikaru ahora mismo.». El primer render colocó tres traducciones. La limpieza posterior por componentes aislados colocó las seis y la auditoría no detectó tinta residual en esas regiones. En los ensayos de recomposición de las páginas 3 y 5, las regiones colocadas pasaron respectivamente de 5 a 8 y de 6 a 10. Quedaron problemas de limpieza o posibles omisiones. Los diagnósticos se conservan localmente para comprobar su causa.
@@ -74,7 +92,7 @@ En otro recorrido local se interrumpió el trabajador tras confirmar la primera 
 
 - **Estudios completos.** Los once repositorios enumerados en la propuesta respondieron en GitHub. BallonsTranslator, Manga Image Translator y Koharu sirvieron para contrastar detección, edición y composición. Lumina documenta cómo conservar contexto entre páginas y capítulos. La licencia del repositorio y la de sus pesos pueden ser distintas. [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) · [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) · [Koharu](https://github.com/koharu-rs/koharu) · [Lumina](https://github.com/lumina-tl/lumina)
 - **Datos y OCR.** Las fuentes de COO describen anotaciones de texto y vínculos entre fragmentos. La redistribución de imágenes Manga109 se rige por condiciones propias. Se verificó la disponibilidad pública de Comic Text Detector, Hayai Segmentation, Baberu y Hayai OCR. En la evaluación local se descargó solo la conversión INT8 de Manga OCR. [COO](https://github.com/ku21fan/COO-Comic-Onomatopoeia#license) · [Comic Text Detector](https://github.com/dmMaze/comic-text-detector) · [Hayai Segmentation](https://huggingface.co/JustANormalTinkerer/hayai-yolo26l-segmentation) · [Baberu](https://huggingface.co/genshiai-daichi/baberu-ocr) · [Hayai OCR](https://github.com/NopeNopeGuy/hayai-ocr)
-- **Reconstrucción.** LaMa y Bear están disponibles. El motor de reparaciones de Mika sigue usando MI‑GAN por recorte y una caché de resultados. Una comparación de los tres requeriría usar las mismas máscaras y medir el dibujo conservado, los detalles inventados y la memoria. [LaMa](https://github.com/advimman/lama) · [Bear](https://github.com/k-omiq/Bear) · [MI‑GAN](https://github.com/Picsart-AI-Research/MI-GAN)
+- **Reconstrucción.** MI‑GAN se ejecuta en Mika por recorte y reutiliza la caché de resultados. La comparación anterior mide LaMa FP32 sobre el mismo fondo sintético y las mismas máscaras de MI‑GAN. Se comprobó la disponibilidad de Bear y su evaluación queda pendiente. [LaMa](https://github.com/advimman/lama) · [Bear](https://github.com/k-omiq/Bear) · [MI‑GAN](https://github.com/Picsart-AI-Research/MI-GAN)
 - **Lengua y onomatopeyas.** Se verificaron los recursos de EDRDG, Jamdict, GiNZA y SudachiPy. El léxico de Mika reúne equivalencias propias con evidencia contextual. Los materiales públicos sobre efectos permiten contrastar categorías y ejemplos. La reutilización de un corpus exigiría comprobar sus condiciones por separado. [EDRDG](https://www.edrdg.org/) · [Jamdict](https://github.com/neocl/jamdict) · [GiNZA](https://github.com/megagonlabs/ginza) · [SudachiPy](https://pypi.org/project/SudachiPy/) · [Estudio de Inose](https://www.jstage.jst.go.jp/article/its/10/0/10_1009/_article/-char/en)
 
 ## Alcance verificado

@@ -61,7 +61,7 @@ Activa **Seguir progreso** para que el visor seleccione la página en traducció
 
 ## Corregir una traducción
 
-Para un texto sobre una ilustración, **Reconstruir fondo complejo (MI-GAN)** solicita una edición localizada al guardar esa región. Mika ejecuta el modelo en CPU con el traductor descargado. Si la máscara queda aislada, conserva los píxeles fuera de ella y marca el resultado para que lo revises. Si no logra aislarla o falta margen de memoria, el texto original se conserva. La vista **Preliminar** usa la edición básica.
+Para un texto sobre una ilustración, **Reconstruir fondo complejo (MI-GAN)** solicita una edición localizada al guardar esa región. Mika ejecuta el modelo en CPU con el traductor descargado. Si la máscara queda aislada, conserva los píxeles fuera de ella y marca el resultado para que lo revises. Si la instalación incluye Comic Text Detector, puede proponer una máscara dentro del polígono OCR cuando la limpieza inicial falla. Mika conserva el texto original si la máscara sigue siendo dudosa o falta memoria. La vista **Preliminar** usa la edición básica.
 
 **Ver advertencias** muestra todos los avisos de la página y el número de región cuando corresponde. **Requiere revisión** indica que hay que comprobar una posible omisión, traducción dudosa o problema de composición. Los avisos de clasificación pueden aparecer también en páginas completadas. Tras revisar la imagen, usa **Confirmar revisión** para incluir esa página en la exportación habitual. Las advertencias se conservan como referencia y una edición posterior requiere confirmar la versión nueva.
 

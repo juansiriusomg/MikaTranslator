@@ -98,6 +98,20 @@ if (Test-Path -LiteralPath $inpaint -PathType Leaf) {
 } else {
     Write-Host 'Reconstruccion MI-GAN: pendiente de instalar.'
 }
+$ctd = Join-Path $models 'inpaint\comictextdetector.pt.onnx'
+if (Test-Path -LiteralPath $ctd -PathType Leaf) {
+    Write-Host ("Detector de mascaras CTD: {0:N0} bytes" -f (Get-Item -LiteralPath $ctd).Length)
+    if ($VerifyModel) {
+        $ctdHash = Get-Sha256 $ctd
+        Write-Host "SHA-256: $ctdHash"
+        if ($ctdHash -ne '1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f') {
+            Write-Host 'CTD difiere de la version fijada.' -ForegroundColor Red
+            $failed = $true
+        }
+    }
+} else {
+    Write-Host 'Detector de mascaras CTD: opcional, sin instalar.'
+}
 foreach ($type in $assets.Keys) {
     $asset = $assets[$type]
     $label = switch ($type) {

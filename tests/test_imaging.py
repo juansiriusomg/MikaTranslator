@@ -275,6 +275,56 @@ class ImagingSafetyTests(unittest.TestCase):
         painted.paste(replacement, outer[:2], glyph_mask)
         self.assertEqual(painted.getpixel((163, 74)), (35, 45, 65))
 
+    def test_ctd_repairs_an_opted_in_region_after_the_basic_mask_abstains(self):
+        box = (25, 30, 215, 90)
+        region = {"id": "r1", "box": box, "glyph_boxes": [box], "original": "LETTER",
+                  "polygons": [[[25, 30], [215, 30], [215, 90], [25, 90]]],
+                  "translation": "PALABRA", "font_size": 22, "mask_margin": 3}
+        pattern = np.indices((120, 240)).sum(axis=0) % 2 * 255
+        page = Image.fromarray(pattern.astype(np.uint8)).convert("RGB")
+        accepted_support = []
+
+        def suggest(array, support):
+            accepted_support.append(support)
+            mask = np.zeros_like(support)
+            supported_y, supported_x = np.nonzero(support)
+            top, left = supported_y.min(), supported_x.min()
+            mask[top + 10:top + 18, left:left + 8] = 255
+            self.assertTrue(np.all(support[mask > 0]))
+            return mask
+
+        def fill(session, array, mask):
+            self.assertTrue(np.all(accepted_support[0][mask > 0]))
+            result = array.copy()
+            result[mask > 0] = 176
+            return result
+
+        with (patch("app.ctd_mask.DEFAULT_MODEL") as weights,
+              patch("app.ctd_mask.CTDMask.suggest", side_effect=suggest) as detect,
+              patch("app.imaging._complex_foreground", return_value=None),
+              patch("app.imaging._open_migan") as open_repair,
+              patch("app.imaging._migan_fill", side_effect=fill)):
+            weights.is_file.return_value = True
+            untouched, warnings = render_page(page, [region])
+            detect.assert_not_called()
+            open_repair.assert_not_called()
+            self.assertIn("requiere revisión", warnings[0])
+            self.assertIsNone(ImageChops.difference(page, untouched).getbbox())
+            trace = {}
+            rendered, warnings = render_page(page, [region | {"repair_complex": True}], trace=trace)
+            detect.assert_called_once()
+            open_repair.assert_called_once()
+
+        self.assertIn("usando una máscara de CTD", warnings[0])
+        placement, = trace["render"]
+        self.assertTrue(placement["neural_repair"])
+        self.assertTrue(placement["ctd_mask"])
+        changed = np.any(np.asarray(rendered) != np.asarray(page), axis=-1)
+        self.assertTrue(changed.any())
+        for left, top, right, bottom in (placement["mask_box"], placement["text_box"]):
+            changed[top:bottom, left:right] = False
+        self.assertFalse(changed.any())
+
     def test_migan_repairs_only_an_opted_in_synthetic_glyph_mask(self):
         import psutil
 

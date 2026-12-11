@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Repair, [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator)
+param([switch]$Repair, [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator, [switch]$InstallComicTextDetector)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -105,13 +105,13 @@ function Install-Model {
 }
 
 function Install-Complement {
-    param([string]$Script, [string]$FailureNotice)
+    param([string]$Script, [string]$FailureNotice, [string[]]$Options = @())
 
     $command = @('-X', 'utf8', (Join-Path $PSScriptRoot $Script))
     if ($Repair) {
         $command += '--repair'
     }
-    & $python @command
+    & $python @command @Options
     if ($LASTEXITCODE -ne 0) {
         Write-Warning $FailureNotice
     }
@@ -197,7 +197,11 @@ try {
     Assert-ExitCode $LASTEXITCODE 'Fallo la comprobacion de los modulos instalados'
     Install-Complement 'install_ocr.py' 'El OCR adicional no se completo. RapidOCR base sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
     Install-Complement 'install_light.py' 'No se pudo preparar la traduccion ligera. Hy-MT3 sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
-    Install-Complement 'install_inpaint.py' 'No se pudo preparar MI-GAN. La composicion basica sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
+    $inpaintOptions = @()
+    if ($InstallComicTextDetector) {
+        $inpaintOptions += '--comic-text-detector'
+    }
+    Install-Complement 'install_inpaint.py' 'No se pudo preparar la reconstruccion local. La composicion basica sigue disponible.' $inpaintOptions
     $linguistics = Join-Path $runtime 'linguistics'
     & $uv pip install --python $python --target $linguistics --only-binary ':all:' --require-hashes -r (Join-Path $PSScriptRoot 'requirements-japanese.txt')
     if ($LASTEXITCODE -ne 0) {

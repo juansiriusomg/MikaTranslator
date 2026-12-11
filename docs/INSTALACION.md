@@ -13,7 +13,7 @@ Deja al menos 5 GiB libres para la primera instalación y abre PowerShell en la 
 ```
 
 - `INSTALAR.bat` prepara `.runtime`, instala el intérprete en `.runtime/python`, instala los paquetes fijados en `.venv` y guarda Hy-MT3 en `models`. También prepara los reconocedores OCR adicionales y los modelos ligeros. Una instalación posterior reutiliza los binarios, el caché y las descargas verificadas. [Bloqueo de dependencias](../requirements.txt)
-- `DIAGNOSTICO.bat` muestra Windows, CPU, RAM, disco, la GPU NVIDIA, las versiones de paquetes, los recursos OCR adicionales y el estado de los motores y modelos. `-VerifyModel` compara el SHA-256 de Hy-MT3, MI-GAN y el revisor Qwen cuando están presentes. Una diferencia de hash devuelve código de salida `1`. Los presupuestos de memoria de Vulkan y las cifras de NVIDIA se incluyen por separado porque cada interfaz los calcula de manera distinta.
+- `DIAGNOSTICO.bat` muestra Windows, CPU, RAM, disco, la GPU NVIDIA, las versiones de paquetes, los recursos OCR adicionales y el estado de los motores y modelos. `-VerifyModel` verifica el SHA-256 de los traductores, el revisor y los modelos de reconstrucción presentes. Una diferencia de hash devuelve código de salida `1`. Los presupuestos de memoria de Vulkan y las cifras de NVIDIA se incluyen por separado porque cada interfaz los calcula de manera distinta.
 - `INICIAR.bat` abre la aplicación desde el directorio del proyecto usando el intérprete `pythonw.exe` de `.venv`. Puedes abrirlo con doble clic después de instalar.
 
 El entorno vive en la carpeta del proyecto y funciona con el usuario habitual. Los archivos de inicio usan `RemoteSigned` solo en su proceso de PowerShell para ejecutar los scripts locales. Los binarios de CPU y Vulkan están precompilados. El diagnóstico consulta la versión que anuncia el controlador NVIDIA y revisa por separado si `nvcc` está en `PATH`. [Políticas de ejecución de PowerShell](https://learn.microsoft.com/es-es/powershell/module/microsoft.powershell.core/about/about_execution_policies) · [Descargas de llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13079)
@@ -82,6 +82,8 @@ En tres diálogos sintéticos, Qwen devolvió JSON válido y conservó correctam
 ## Reconstrucción de fondos
 
 El instalador prepara `models/inpaint/migan_pipeline_v2.onnx`, de 28 079 181 bytes, con SHA-256 `6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b`. Conserva el aviso MIT en el mismo directorio. El modelo se usa desde ONNX Runtime en CPU y se activa por región. Se descarga el artefacto de inferencia de la revisión fijada. [Pesos oficiales publicados por el primer autor](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) · [Licencia de los pesos](https://github.com/Picsart-AI-Research/MI-GAN/blob/main/LICENSE-WEIGHTS)
+
+Puedes añadir el detector de máscaras Comic Text Detector con `INSTALAR.bat -InstallComicTextDetector`. Ocupa 94 669 756 bytes. El instalador conserva su licencia GPL 3.0 y verifica SHA‑256 `1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f`. La detección se ejecuta en CPU cuando una edición de fondo complejo autorizada necesita una máscara adicional y existen polígonos OCR para delimitarla. `REPARAR.bat` vuelve a verificar el modelo si ya está instalado. [Publicación de pesos](https://github.com/zyddnys/manga-image-translator/releases/tag/beta-0.2.1) · [Licencia de la publicación](https://github.com/zyddnys/manga-image-translator/blob/162c05a0e6bd9c6170157b64b216f5a0f28196a2/LICENSE)
 
 ## Licencias de los componentes
 
