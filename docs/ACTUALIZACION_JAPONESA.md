@@ -33,10 +33,13 @@ SudachiPy 0.6.10 y el diccionario pequeño 20260428 se comprobaron en Windows. E
 
 Las medianas usan tres repeticiones alternadas tras el calentamiento. En el fixture japonés el híbrido recuperó los dos efectos con su clase y lectura correctas. En la imagen ampliada, el método cuenta un globo como omitido porque su caja queda justo debajo del IoU de 0,5, aunque el OCR leyó su texto. La prueba de auditoría encontró un quinto globo omitido tras procesar cuatro regiones. Este conjunto aún cubre pocos diseños artísticos.
 
-En cuatro recortes idénticos, el modelo alternativo Manga OCR INT8 obtuvo un CER de 10 % y RapidOCR de 15 %. Manga OCR corrigió la primera onomatopeya y confundió la segunda. En un recorte vacío generó una frase. El híbrido de página recuperó ambos efectos en esta muestra. Por ahora Manga OCR queda en el banco experimental. Koharu HighRes está documentado como detector alternativo y la conversión ONNX consultada informa una demanda de memoria que amerita probarlo por separado. [Pesos de Manga OCR INT8](https://huggingface.co/onnx-community/manga-ocr-base-ONNX) · [Koharu](https://github.com/koharu-rs/koharu#machine-learning-models) · [Conversión ONNX de Koharu](https://huggingface.co/erdeneetemp/koharu-layout-highres-onnx)
+En cuatro recortes idénticos, el modelo alternativo Manga OCR INT8 obtuvo un CER de 10 % y RapidOCR de 15 %. Manga OCR corrigió la primera onomatopeya y confundió la segunda. En un recorte vacío generó una frase. El híbrido de página recuperó ambos efectos en esta muestra. Manga OCR queda en el banco experimental. [Pesos de Manga OCR INT8](https://huggingface.co/onnx-community/manga-ocr-base-ONNX)
+
+También se probó Koharu HighRes ONNX en CPU sobre la página japonesa de 1000 × 780. Al delimitar la tinta de cada referencia, ambos métodos recuperaron cuatro regiones y clasificaron los dos efectos. El IoU medio de las cajas fue 0,751 para Koharu y 0,723 para el híbrido de Mika. Las máscaras de los dos efectos de Koharu obtuvieron IoU de 0,832 y 0,839. La inferencia tardó 113,18 s con dos hilos, alcanzó 2.822 MiB de RSS y dejó al menos 2.188 MiB de RAM libre en la medición. El híbrido de Mika mantiene su papel predeterminado con 0,702 s de mediana en esa página. [Koharu](https://github.com/koharu-rs/koharu#machine-learning-models) · [Conversión ONNX de Koharu](https://huggingface.co/erdeneetemp/koharu-layout-highres-onnx/tree/a5818861f184f496c2e45063c9542ffb7abccd37)
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m tests.quality_vision --repetitions 3
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_koharu --case japanese_1000 --threads 2
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -q
 ```
 
