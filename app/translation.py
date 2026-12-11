@@ -267,8 +267,40 @@ def _neutralize_unverified_titles(original: str, translated: str) -> str:
     return SPANISH_UNVERIFIED_TITLE.sub(neutral, translated)
 
 
+# Common forms that can take an opponent after "contra" without changing the verb.
+_LOSING_VERB = (
+    r"(?:perder(?:[áé](?:s|n|mos)?|ía(?:s|mos|n)?)?|"
+    r"perd(?:í(?:a(?:s|mos|n)?)?|iste(?:is)?|ió|imos|ieron|iera(?:s|mos|n)?|"
+    r"iese(?:s|mos|n)?|ido|iendo|amos|áis)|"
+    r"pierd(?:o|es|e|en|a(?:s|n)?))"
+)
+
+
+def _align_losing_opponent(translation: str, names: tuple[_JapaneseName, ...],
+                           warnings: list[str] | None) -> str:
+    for entry in names:
+        if entry.kind != "character" or not any(ref.reason == "oponente" for ref in entry.appearances):
+            continue
+        marker = re.escape(entry.marker)
+        personal_object = re.compile(
+            rf"(?P<verb>\b{_LOSING_VERB}\s+)(?P<prep>al|a)\s+"
+            rf"(?=(?:(?:la|el)\s+)?(?:(?:señorita|señora|señor|srta\.|sra\.|sr\.)\s+)?{marker}\b)",
+            re.I,
+        )
+        if entry.mentions != 1:
+            if warnings is not None and personal_object.search(translation):
+                warnings.append(f"Comprueba si «{entry.display}» es el oponente o la persona que se pierde.")
+            continue
+        translation = personal_object.sub(
+            lambda match: match["verb"] + ("contra el " if match["prep"].casefold() == "al" else "contra "),
+            translation,
+        )
+    return translation
+
+
 def _finish_japanese_recipients(
     translation: str, source: str, names: tuple[_JapaneseName, ...], context: Sequence[str] | str | None,
+    *, warnings: list[str] | None = None,
 ) -> str:
     if not names:
         return translation
@@ -299,6 +331,7 @@ def _finish_japanese_recipients(
         verb = "confesárselo" if JAPANESE_NONROMANTIC_CONFESSION.search(original_context) else "declararte"
         sentence = f"Ve a {verb} a {recipient} ahora mismo"
         return f"¡{sentence}!" if re.search(r"[!！]", compact) else f"{sentence}."
+    translation = _align_losing_opponent(translation, names, warnings)
     restored = _restore_japanese_names(translation, names)
     # In a guarded address, the Japanese particle identifies the recipient of the declaration.
     recipient_after = rf"(?=\s+(?:{markers})\b)"
@@ -779,7 +812,7 @@ class Translator(_LlamaServer):
         self.last_raw_translation = translated
         if _language_name(source) == 'Japanese' and _language_name(target) == 'Spanish':
             translated = _neutralize_unverified_titles(original, translated)
-        return _finish_japanese_recipients(translated, text, names, context)
+        return _finish_japanese_recipients(translated, text, names, context, warnings=self.last_warnings)
 
 
 REVIEW_FIELDS = {
@@ -1132,4 +1165,4 @@ class LightTranslator:
         self.last_raw_translation = output
         if pair == 'ja-es':
             output = _neutralize_unverified_titles(original, output)
-        return _finish_japanese_recipients(output, guarded_source, names, context)
+        return _finish_japanese_recipients(output, guarded_source, names, context, warnings=self.last_warnings)

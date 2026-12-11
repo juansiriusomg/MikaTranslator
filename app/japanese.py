@@ -44,8 +44,12 @@ SUBJECT = re.compile(
 )
 RECIPIENT = re.compile(
     r"\s*[にへ]\s*(?:告白|気持ちを伝え|好きだ(?:って|と)|話しか[けか]|声をかけ|"
-    r"会[いうえ]|聞[いくか]|話[すし]|謝|お礼|お願い|感謝|返事|名前|連絡|とって|響[くき]|負け)|"
+    r"会[いうえ]|聞[いくか]|話[すし]|謝|お礼|お願い|感謝|返事|名前|連絡|とって|響[くき])|"
     r"\s*から\s*(?:連絡|返事|手紙|電話|聞[いくか]|伝言|プレゼント)"
+)
+OPPONENT = re.compile(
+    r"\s*に(?:は|も)?\s*(?:(?:また|もう|絶対(?:に)?|決して|どうしても|二度も|一度も)\s*)?"
+    r"負け(?:た|る|て|な|ま|よ|れ|ろ|ず|ん|ちゃ|$)"
 )
 PARTNER = re.compile(
     r"\s*(?:と(?:話[しす]|会[いうえ]|釣り合|結婚|出かけ|遊[ぶん]|別れ|口論|お前|君|あなた|僕|私)|"
@@ -67,8 +71,8 @@ LITERAL_CAUSE = re.compile(
 )
 VISUAL_OBJECT = re.compile(r"\s*を\s*[見み]て(?:[分わ]か|気[付づ])")
 PERSON_EVIDENCE = (
-    (RECIPIENT, "destinatario"), (PARTNER, "relación personal"), (PERSON_OBJECT, "objeto personal"),
-    (SUBJECT, "sujeto animado"),
+    (OPPONENT, "oponente"), (RECIPIENT, "destinatario"), (PARTNER, "relación personal"),
+    (PERSON_OBJECT, "objeto personal"), (SUBJECT, "sujeto animado"),
 )
 ADJECTIVE = re.compile(
     r"(?:青い|赤い|白い|淡い|強い|弱い|小さな|大きな|きれいな|美しい|冷たい|暖かい|温かい|"
@@ -351,7 +355,7 @@ def references(text: str, context: Sequence[str] | str | None, glossary: Mapping
         if match["reading"] and inline is None:
             continue
         if title:
-            reason = "tratamiento escrito"
+            reason = "oponente" if OPPONENT.match(right) else "tratamiento escrito"
         elif _vocative(left, right):
             reason = "vocativo"
         elif _literal(alias, left, right):
