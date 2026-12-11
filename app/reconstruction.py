@@ -61,6 +61,64 @@ def _valid_crop(image, mask):
             and image.size > 0)
 
 
+
+def _structure_ring(covered: np.ndarray) -> np.ndarray:
+    binary = covered.astype(np.uint8)
+    outer = cv2.dilate(binary, np.ones((13, 13), dtype=np.uint8))
+    margin = cv2.dilate(binary, np.ones((5, 5), dtype=np.uint8))
+    return outer.astype(bool) & ~margin.astype(bool)
+
+
+def structured_repair_context(image: np.ndarray, mask: np.ndarray) -> bool:
+    """Check for coherent strong edges in original pixels outside the glyph neighborhood."""
+    if not _valid_crop(image, mask):
+        return False
+    covered = mask != 0
+    if np.count_nonzero(covered) < 32:
+        return False
+    ring = _structure_ring(covered)
+    ring_size = np.count_nonzero(ring)
+    if ring_size < 64:
+        return False
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    edges = (cv2.Canny(gray, 28, 75) != 0) & ring
+    _, _, components, _ = cv2.connectedComponentsWithStats(edges.astype(np.uint8), connectivity=8)
+    sizes = components[1:, cv2.CC_STAT_AREA]
+    runs = sizes[sizes >= 8]
+    return bool(runs.sum() >= max(22, .008 * ring_size)
+                and (len(runs) >= 2 or runs.max(initial=0) >= 20))
+
+
+def _gradient_tensor(image: np.ndarray, domain: np.ndarray) -> tuple[np.ndarray, float]:
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    horizontal = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)[domain]
+    vertical = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)[domain]
+    xx = float(np.mean(horizontal * horizontal))
+    yy = float(np.mean(vertical * vertical))
+    xy = float(np.mean(horizontal * vertical))
+    energy = xx + yy
+    return np.array((xx - yy, 2 * xy), dtype=np.float32) / max(1., energy), energy
+
+
+def repair_pattern_agreement(original: np.ndarray, candidate: np.ndarray, mask: np.ndarray) -> float | None:
+    """Compare a reliable exterior edge direction with the rebuilt mask interior."""
+    if not _valid_crop(original, mask) or not _valid_crop(candidate, mask):
+        return None
+    covered = mask != 0
+    ring = _structure_ring(covered)
+    core = cv2.erode(covered.astype(np.uint8), np.ones((3, 3), dtype=np.uint8)).astype(bool)
+    if np.count_nonzero(ring) < 64 or np.count_nonzero(core) < 24:
+        return None
+    reference, energy = _gradient_tensor(original, ring)
+    certainty = float(reference @ reference)
+    if certainty < .25 or energy < 100:
+        return None
+    rebuilt, exposed_energy = _gradient_tensor(candidate, core)
+    if exposed_energy < .08 * energy:
+        return 0.0
+    return min(1., max(0., float(reference @ rebuilt) / certainty))
+
+
 def repair_quality(original: np.ndarray, candidate: np.ndarray, mask: np.ndarray) -> RepairQuality:
     """Measure mask safety, boundary continuity, and local texture preservation.
 

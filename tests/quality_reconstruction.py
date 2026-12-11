@@ -15,7 +15,8 @@ from PIL import Image, ImageDraw, ImageFont
 import psutil
 
 from app.imaging import _migan_fill, _open_migan
-from app.reconstruction import LAMA_PATH, LAMA_REVISION, LamaReconstructor, repair_quality
+from app.reconstruction import (LAMA_PATH, LAMA_REVISION, LamaReconstructor, repair_pattern_agreement,
+                                repair_quality, structured_repair_context)
 from app.resources import MIB, lower_priority
 
 
@@ -80,6 +81,7 @@ def measure(backend, lama_path, fixtures):
                 raise RuntimeError(f'{backend} cambió píxeles protegidos en {name}.')
             error = np.abs(output.astype(np.int16) - truth)
             records[name] = asdict(repair_quality(source, output, mask)) | {
+                'pattern_agreement': repair_pattern_agreement(source, output, mask),
                 'mae_ink': round(float(error[ink].mean()), 3),
                 'mae_under_mask': round(float(error[mask > 0].mean()), 3),
                 'elapsed_s': round(perf_counter() - started, 3),
@@ -104,6 +106,8 @@ def main():
     fixtures = dict(samples())
     report = {
         'lama_revision': LAMA_REVISION,
+        'structured_context': {name: structured_repair_context(source, mask)
+                               for name, (_, source, _, mask) in fixtures.items()},
         'initial_mae_ink': {name: round(float(np.abs(source.astype(np.int16) - truth)[ink].mean()), 3)
                             for name, (truth, source, ink, _) in fixtures.items()},
     }

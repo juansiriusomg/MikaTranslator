@@ -8,12 +8,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
 from app.reconstruction import (LAMA_IDENTITY, LamaDeferred, LamaReconstructor,
-                                LamaUnavailable, _run_tile, repair_quality)
+                                LamaUnavailable, _run_tile, repair_pattern_agreement,
+                                repair_quality, structured_repair_context)
 from app.repair_cache import MIGAN_IDENTITY, RepairCache
 from scripts.install_ocr import install_asset
+from tests.quality_reconstruction import samples
 
 
 class ReconstructionTests(unittest.TestCase):
@@ -125,6 +128,30 @@ class ReconstructionTests(unittest.TestCase):
         self.assertTrue(repair_quality(source, patterned, mask).accepted)
         patterned[mask != 0] = 198
         self.assertEqual(repair_quality(source, patterned, mask).reason, 'texture')
+
+
+    def test_structure_guard_distinguishes_line_art_and_hatching_from_smooth_color(self):
+        for name, (background, original, ink, mask) in samples():
+            with self.subTest(name=name):
+                structured = name != 'degradado'
+                self.assertEqual(structured_repair_context(original, mask), structured)
+                telea = cv2.inpaint(original, mask, 3, cv2.INPAINT_TELEA)
+                clean_agreement = repair_pattern_agreement(original, background, mask)
+                telea_agreement = repair_pattern_agreement(original, telea, mask)
+                if structured:
+                    self.assertGreater(clean_agreement, .95)
+                    self.assertLess(telea_agreement, .50)
+                else:
+                    self.assertIsNone(clean_agreement)
+                    self.assertIsNone(telea_agreement)
+
+    def test_masked_artificial_strokes_cannot_create_background_structure_evidence(self):
+        image = np.full((80, 120, 3), 210, dtype=np.uint8)
+        mask = np.zeros(image.shape[:2], dtype=np.uint8)
+        mask[22:58, 30:96] = 255
+        image[24:56:3, 32:94] = 0
+        self.assertFalse(structured_repair_context(image, mask))
+        self.assertIsNone(repair_pattern_agreement(image, image, mask))
 
 
 class ReconstructionCacheTests(unittest.TestCase):
