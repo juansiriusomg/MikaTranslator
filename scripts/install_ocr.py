@@ -35,18 +35,18 @@ def checksum(path: Path) -> str:
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
-def install_asset(path: Path, url: str, expected: str) -> None:
+def install_asset(path: Path, url: str, expected: str, *, max_bytes: int = 32 * 1024**2) -> None:
     if path.is_file() and checksum(path) == expected:
         return
-    print(f'Descargando {path.name} para el OCR local...', flush=True)
+    print(f'Descargando el recurso local {path.name}...', flush=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.part', delete=False) as output:
         partial = Path(output.name)
     try:
         with urlopen(url, timeout=35) as source, partial.open('wb') as output:
             for block in iter(lambda: source.read(128 * 1024), b''):
                 output.write(block)
-                if output.tell() > 32 * 1024**2:
-                    raise RuntimeError('El recurso de OCR excede el tamaño esperado.')
+                if output.tell() > max_bytes:
+                    raise RuntimeError(f'{path.name} excede el tamaño esperado.')
         if checksum(partial) != expected:
             raise RuntimeError(f'La suma SHA-256 de {path.name} no coincide.')
         os.replace(partial, path)

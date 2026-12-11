@@ -1,9 +1,11 @@
-"""Reuse safe masked MI-GAN results when only the lettering changed."""
+"""Reuse local masked repairs from the same backend and pipeline."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import asdict, dataclass
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -16,6 +18,34 @@ _CACHE_NAME = re.compile(r'[0-9a-f]{64}\.rgb')
 _MODEL_VERSION = b'mika:migan_pipeline_v2:masked-rgb-v1:'
 
 
+@dataclass(frozen=True)
+class RepairIdentity:
+    backend: str
+    model_version: str
+    weights_sha256: str
+    parameters: tuple[tuple[str, str | int | float | bool], ...]
+    mask_version: str
+    pipeline_version: str
+
+    def __post_init__(self):
+        # Cache entries must be independent of the ordering of named settings.
+        object.__setattr__(self, 'parameters', tuple(sorted(self.parameters)))
+
+    def digest_prefix(self) -> bytes:
+        return json.dumps(asdict(self), ensure_ascii=True, sort_keys=True,
+                          separators=(',', ':'), allow_nan=False).encode('ascii')
+
+
+MIGAN_IDENTITY = RepairIdentity(
+    backend='mi-gan',
+    model_version='migan_pipeline_v2',
+    weights_sha256='6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b',
+    parameters=(('input', 'native-rgb-uint8'), ('mask', 'invert-uint8')),
+    mask_version='glyph-mask-v1',
+    pipeline_version='masked-rgb-v1',
+)
+
+
 class RepairCache:
     """Content-addressed local cache of repaired pixels, excluding untouched artwork."""
 
@@ -24,7 +54,8 @@ class RepairCache:
         self.max_bytes = max(0, max_bytes)
 
     def apply(self, image: np.ndarray, mask: np.ndarray,
-              processor: Callable[[np.ndarray, np.ndarray], np.ndarray]) -> np.ndarray:
+              processor: Callable[[np.ndarray, np.ndarray], np.ndarray], *,
+              identity: RepairIdentity = MIGAN_IDENTITY) -> np.ndarray:
         if (image.dtype != np.uint8 or mask.dtype != np.uint8 or image.ndim != 3
                 or image.shape[-1] != 3 or image.shape[:2] != mask.shape):
             raise ValueError('Imagen o máscara de reparación inválida.')
@@ -32,7 +63,10 @@ class RepairCache:
         count = np.count_nonzero(covered)
         if not count:
             return image.copy()
-        hasher = hashlib.sha256(_MODEL_VERSION + str(image.shape).encode('ascii'))
+        # Existing MI-GAN pixels remain usable under the exact original semantics.
+        prefix = (_MODEL_VERSION if identity == MIGAN_IDENTITY
+                  else b'mika:repair-v2:' + identity.digest_prefix() + b':')
+        hasher = hashlib.sha256(prefix + str(image.shape).encode('ascii'))
         hasher.update(memoryview(np.ascontiguousarray(image)))
         hasher.update(memoryview(np.ascontiguousarray(mask)))
         path = self.directory / (hasher.hexdigest() + '.rgb')
