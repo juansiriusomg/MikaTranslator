@@ -61,6 +61,8 @@ En las primeras ocho páginas, se comparó cada PNG con el escaneo original de l
 
 La copia alcanzó 34 de 74 páginas antes de otra pausa automática por presión de recursos. Se exportaron esas 34 páginas a un PDF de comprobación y se verificó su apertura y su recuento. El original de la obra conservó el SHA‑256. La biblioteca de la versión inicial se comprobó por separado.
 
+Tras reanudar, el corte de 40 páginas comparables reunió 408 traducciones guardadas frente a 364 en el intento inicial. Se compusieron 255 regiones en la copia nueva. Hubo 23 apariciones de «Hikaru» asociadas a `光`, cero resultados con «luz» en ese conjunto y cero «señor Kuroda». El intento inicial tenía 12 resultados con «luz» y 11 con «señor Kuroda» en el mismo tramo. La composición visual sigue siendo la principal brecha.
+
 En otro recorrido local se interrumpió el trabajador tras confirmar la primera página de una obra sintética de tres capítulos. Mika la recuperó como pausada, reanudó y exportó las 18 páginas. La primera imagen conservó sus bytes. El ensayo con OPUS‑MT duró 32,28 s.
 
 ## Recursos revisados
