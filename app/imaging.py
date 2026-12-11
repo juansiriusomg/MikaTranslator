@@ -1718,7 +1718,7 @@ def _line_capacities(row_widths, top, glyph_height, leading, count):
     return widths
 
 
-def _balanced_lines(units, ends, widths, measure, average):
+def _balanced_lines(units, ends, widths, measure, average, *, hyphens=frozenset()):
     @lru_cache(maxsize=None)
     def find(row, start):
         if row == len(widths):
@@ -1728,13 +1728,19 @@ def _balanced_lines(units, ends, widths, measure, average):
         best = None
         ideal = min(average, widths[row])
         for stop in range(start + 1, int(ends[start]) + 1):
+            division = stop in hyphens
             phrase, width = measure(start, stop)
             if width > widths[row]:
+                # A longer candidate can still fit when it no longer needs a hyphen.
+                if division:
+                    continue
                 break
+            if division and start in hyphens:
+                continue
             rest = find(row + 1, stop)
             if rest is None:
                 continue
-            cost = ((width - ideal) / max(12, ideal)) ** 2 + rest[0]
+            cost = ((width - ideal) / max(12, ideal)) ** 2 + rest[0] + .3 * division
             if best is None or cost < best[0]:
                 best = cost, [phrase, *rest[1]]
         return best
@@ -1795,7 +1801,17 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
     probe = "".join(dict.fromkeys(ch for ch in text if not ch.isspace()))
     draw = ImageDraw.Draw(Image.new("L", (1, 1)))
 
-    def layout_at_size(size):
+    def hyphenation():
+        language = target_language.lower().replace("_", "-").partition("-")[0]
+        if language != "es" or requested_size or dx or dy or region.get("manual") or _CJK_GLYPH.search(text):
+            return None
+        from .balloon_wrap import spanish_breaks
+
+        protected = {word.casefold() for entry in region.get("name_evidence") or ()
+                     for word in entry.get("display", "").split()}
+        return spanish_breaks(paragraphs, protected)
+
+    def layout_at_size(size, pieces, limits, hyphens=frozenset()):
         font = _font(size, path)
         spacing = max(2, size // 8)
         stroke = 1 if region.get("bold") or region.get("outline") else 0
@@ -1807,10 +1823,12 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
 
         @lru_cache(maxsize=None)
         def measure(start, stop):
-            line = "".join(units[start:stop]).lstrip()
+            line = "".join(pieces[start:stop]).lstrip()
+            if stop in hyphens:
+                line += "-"
             return line, float(font.getlength(line))
 
-        for count in range(len(paragraphs), min(len(units), 12) + 1):
+        for count in range(len(paragraphs), min(len(pieces), 12) + 1):
             block_height = glyph_height + (count - 1) * leading
             if block_height > height:
                 break
@@ -1820,7 +1838,7 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
             widths = [max(0, capacity - reserve) for capacity in capacities]
             if len(widths) != count or sum(widths) < full_width * 0.88:
                 continue
-            wrapped = _balanced_lines(units, ends, widths, measure, full_width / count)
+            wrapped = _balanced_lines(pieces, limits, widths, measure, full_width / count, hyphens=hyphens)
             if not wrapped:
                 continue
             l, t, r, b = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=spacing, align="center", stroke_width=stroke)
@@ -1835,21 +1853,28 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
         return None
 
     if 6 <= requested_size <= 320:
-        return layout_at_size(requested_size)
-    # Check sizes in coarse steps and refine the first successful interval.
-    # This bounds work on long dialogue while retaining readable intermediate sizes.
-    previous = maximum
-    sizes = [*range(maximum, minimum, -4), minimum]
-    for size in sizes:
-        layout = layout_at_size(size)
-        if layout is not None:
-            for larger in range(previous - 1, size, -1):
-                refined = layout_at_size(larger)
-                if refined is not None:
-                    return refined
-            return layout
-        previous = size
-    return None
+        return layout_at_size(requested_size, units, ends)
+
+    def largest_layout(plan, floor):
+        # Coarse steps bound the work on long dialogue. Refine the first interval that fits.
+        previous = maximum
+        for size in (*range(maximum, floor, -4), floor):
+            layout = layout_at_size(size, *plan)
+            if layout is not None:
+                for larger in range(previous - 1, size, -1):
+                    refined = layout_at_size(larger, *plan)
+                    if refined is not None:
+                        return refined
+                return layout
+            previous = size
+        return None
+
+    unbroken = largest_layout((units, ends), minimum)
+    # Keep the unsplit layout unless a split prevents omission or affords a visible size gain.
+    floor = minimum if unbroken is None else unbroken[1].size + max(2, math.ceil(unbroken[1].size * .08))
+    if floor <= maximum and (alternate := hyphenation()) is not None:
+        return largest_layout(alternate, floor) or unbroken
+    return unbroken
 
 
 def _reflow_balloon(text, space, region, image_size, target_language, neighbors):
