@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Repair, [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator, [switch]$InstallComicTextDetector)
+param([switch]$Repair, [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator, [switch]$InstallComicTextDetector, [switch]$InstallLama)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -200,6 +200,9 @@ try {
     $inpaintOptions = @()
     if ($InstallComicTextDetector) {
         $inpaintOptions += '--comic-text-detector'
+    }
+    if ($InstallLama) {
+        $inpaintOptions += '--lama'
     }
     Install-Complement 'install_inpaint.py' 'No se pudo preparar la reconstruccion local. La composicion basica sigue disponible.' $inpaintOptions
     $linguistics = Join-Path $runtime 'linguistics'

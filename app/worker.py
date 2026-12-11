@@ -13,7 +13,7 @@ from .narrative import contextual_translation, cues, memory_snippets, source_wit
 from .repair_cache import RepairCache
 from .resources import Monitor, lower_priority
 from .store import PROFILES, Store, source_files, source_fingerprint
-from .translation import Reviewer, TranslationError, TranslationResourceError, Translator
+from .translation import DEFAULT_JAPANESE_MODEL, Reviewer, TranslationError, TranslationResourceError, Translator
 
 
 class Interrupted(Exception):
@@ -206,9 +206,17 @@ class Work:
         requested = {key: options.get(key) or base[key] for key in keys}
         use_japanese_route = source == 'ja' and target == 'es'
         japanese_model = options.get('ja_model_path') if use_japanese_route else None
-        requested.update(mode=mode, backend=backend, model_path=japanese_model or options.get('model_path') or '',
+        general_model = options.get('model_path')
+        preferred = (use_japanese_route and mode in ('quality', 'night') and backend != 'marian'
+                     and not (japanese_model or general_model) and DEFAULT_JAPANESE_MODEL.is_file())
+        if preferred:
+            japanese_model = str(DEFAULT_JAPANESE_MODEL)
+        layers = options.get('gpu_layers')
+        if preferred and layers is None:
+            layers = 18
+        requested.update(mode=mode, backend=backend, model_path=japanese_model or general_model or '',
                          translation_format=options.get('ja_translation_format') if use_japanese_route else None,
-                         gpu_layers=options.get('gpu_layers'),
+                         gpu_layers=layers,
                          light_memory_floor_mib=max(2100, options.get('light_memory_floor_mib') or 2200))
 
         loaded = self.translator
@@ -505,45 +513,59 @@ class Work:
             pass
         self.save(page, phase='translated')
 
+    def prepare_repair(self, backend, minimum):
+        self.close_model()
+        available = self.monitor.sample()['ram_free']
+        if available < minimum:
+            raise imaging.ReconstructionDeferred(
+                f'{backend} pendiente por RAM disponible ({available} MiB). Se necesitan {minimum} MiB.'
+            )
+        self.store.status(self.identifier, 'running', ('running',), f'{backend} · reconstrucción en CPU')
+
     def render(self, page, image=None):
         if page['phase'] not in ('translated', 'rendering'):
             return
         self.save(page, phase='rendering')
         location = self.store.illustration(self.identifier) / f"{page['number']:05d}-{uuid.uuid4().hex[:10]}.png"
+        diagnostics = dict(page.get('diagnostics', {}))
         try:
             original = image if image is not None else self.load(page['ref'])
             needed = original.width * original.height * 4 + 64 * 1024**2
             if shutil.disk_usage(location.parent).free < needed:
                 self.save(page, phase='error', warnings=['Falta espacio para guardar la página. Libera almacenamiento y reintenta.'])
                 return
-            options = self.store.project(self.identifier)['options']
-            layers = [region | {'skip': True} if excluded(region, options) or region.get('sfx_hold')
-                      or _retained_weak_ocr(region) else region
-                      for region in page['regions']]
-            pending_repair = [r for r in layers if (r.get('repair_complex') or r.get('complex_repair'))
-                              and not r.get('skip') and r.get('translation')]
-            resource_warnings = []
-            if pending_repair:
-                self.close_model()
-                if self.monitor.sample()['ram_free'] < 3000:
-                    layers = [region | {'repair_complex': False, 'complex_repair': False} for region in layers]
-                    resource_warnings = [f"{region['id']}: reconstrucción neuronal en espera por la RAM disponible." for region in pending_repair]
-            diagnostics = dict(page.get('diagnostics', {}))
-            output, warnings = imaging.render_page(original, layers, target_language=options['target'], trace=diagnostics,
-                                                   repair_cache=self.repair_cache)
+            job = self.store.project(self.identifier)
+            options = job['options']
+            layers = []
+            for region in page['regions']:
+                reason = ''
+                if _retained_weak_ocr(region):
+                    reason = 'uncorroborated_ocr'
+                elif region.get('sfx_hold'):
+                    reason = 'uncertain_effect'
+                elif excluded(region, options):
+                    reason = 'excluded_by_profile'
+                layers.append(region | {'skip': True, 'composition_exclusion': reason} if reason else region)
+            output, warnings = imaging.render_page(
+                original, layers, target_language=options['target'], trace=diagnostics, repair_cache=self.repair_cache,
+                automatic_repair=options['mode'] in ('quality', 'night'),
+                prepare_repair=self.prepare_repair, checkpoint=self.check if job['status'] == 'running' else None,
+            )
             if options['mode'] in ('balanced', 'quality', 'night'):
                 audit = imaging.audit_page(original, output, layers, trace=diagnostics)
                 diagnostics['audit'] = audit
                 warnings.extend(f"{item['region_id']}: {item['message']}" if item.get('region_id') else item['message']
                                 for item in audit)
             imaging.save_png(output, location)
-        except SourceChanged:
+        except imaging.ReconstructionDeferred as error:
+            self.save(page, phase='translated', diagnostics=diagnostics, warnings=[str(error)])
+            raise ResourcePause(str(error)) from error
+        except (SourceChanged, Interrupted):
             raise
         except Exception as exc:
             self.save(page, phase='error', warnings=[f'Falló la edición gráfica ({type(exc).__name__}).'])
             return
         warnings = list(warnings)
-        warnings.extend(resource_warnings)
         if not page['regions']:
             warnings.append('OCR sin texto. Revisa si se omitió alguna región.')
         for region in layers:
@@ -553,7 +575,7 @@ class Work:
             if not region.get('translation') and not region.get('skip'):
                 warnings.append(f"{region['id']}: traducción pendiente.")
         try:
-            notices = ('Tipo de texto sin confirmar.', 'Texto sobre una ilustración.')
+            notices = ('Tipo de texto sin confirmar.', 'Texto sobre una ilustración.', 'reconstrucción localizada comprobada')
             blocking = any(not warning.partition(': ')[2].startswith(notices) for warning in warnings)
             self.save(page, phase='review' if blocking else 'done', translated_image=str(location),
                       warnings=warnings, diagnostics=diagnostics)

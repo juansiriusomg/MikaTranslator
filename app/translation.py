@@ -27,6 +27,7 @@ from .model_prompts import PLAMO_STOP, hy_mt_official, pfml3_code, pfml3_prompt
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL = ROOT / "models" / "Hy-MT3-1.8B-Q4_K_M.gguf"
+DEFAULT_JAPANESE_MODEL = ROOT / "models" / "plamo-3-translate-2b-Q4_K_M.gguf"
 DEFAULT_REVIEWER_MODEL = ROOT / "models" / "Qwen3.5-2B-Q4_K_M.gguf"
 LIGHT_MODELS = ROOT / "models" / "opus-mt"
 LIGHT_MEMORY_FLOOR_MIB = 2500

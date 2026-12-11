@@ -112,6 +112,20 @@ if (Test-Path -LiteralPath $ctd -PathType Leaf) {
 } else {
     Write-Host 'Detector de mascaras CTD: opcional, sin instalar.'
 }
+$lama = Join-Path $models 'inpaint\lama_fp32.onnx'
+if (Test-Path -LiteralPath $lama -PathType Leaf) {
+    Write-Host ("Reconstruccion LaMa: {0:N0} bytes" -f (Get-Item -LiteralPath $lama).Length)
+    if ($VerifyModel) {
+        $lamaHash = Get-Sha256 $lama
+        Write-Host "SHA-256: $lamaHash"
+        if ($lamaHash -ne '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6') {
+            Write-Host 'LaMa difiere de la version fijada.' -ForegroundColor Red
+            $failed = $true
+        }
+    }
+} else {
+    Write-Host 'Reconstruccion LaMa: complemento opcional.'
+}
 foreach ($type in $assets.Keys) {
     $asset = $assets[$type]
     $label = switch ($type) {
