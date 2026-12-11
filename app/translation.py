@@ -21,7 +21,7 @@ import time
 from typing import Mapping, Self, Sequence
 import unicodedata
 
-from .japanese import Reference, references, scoped_glossary as japanese_glossary_terms
+from .japanese import BARE_LOCATION, HORTATIVE_FORM, Reference, references, scoped_glossary as japanese_glossary_terms
 from .model_prompts import PLAMO_STOP, hy_mt_official, pfml3_code, pfml3_prompt
 
 
@@ -298,6 +298,31 @@ def _align_losing_opponent(translation: str, names: tuple[_JapaneseName, ...],
     return translation
 
 
+def _align_short_japanese_roles(translation: str, names: tuple[_JapaneseName, ...]) -> str:
+    for entry in names:
+        if entry.kind != "character" or entry.mentions != 1 or not entry.appearances:
+            continue
+        marker = re.escape(entry.marker)
+        reason = entry.appearances[0].reason
+        if reason == "vocativo exhortativo":
+            translation = re.sub(
+                rf"(\b(?:vamos|vayamos|volvamos|regresemos|salgamos|empecemos)\s*)a\s+{marker}(?=\s*(?:$|[,.!?…]))",
+                lambda match: match[1].rstrip() + f", {entry.marker}",
+                translation, flags=re.I,
+            )
+        elif reason == "sujeto con lugar":
+            attached_to_place = re.compile(
+                rf"(?P<head>\bque\s+)(?P<location>(?:no\s+)?est(?:á|aba|uvo|é)\s+"
+                rf"(?:en|frente a|enfrente de|delante de|cerca de|al lado de|junto a)\s+[\w\s'’-]{{1,55}}?)"
+                rf"\s+{marker}(?=\s*(?:$|[.!?…]))", re.I,
+            )
+            match = attached_to_place.search(translation)
+            if match and not re.search(r"\b(?:a|de|del|con|sin|para|la|el|las|los)\s*$", match["location"], re.I):
+                translation = (translation[:match.start()] + match["head"] + entry.marker + " " +
+                               match["location"] + translation[match.end():])
+    return translation
+
+
 def _finish_japanese_recipients(
     translation: str, source: str, names: tuple[_JapaneseName, ...], context: Sequence[str] | str | None,
     *, warnings: list[str] | None = None,
@@ -331,7 +356,7 @@ def _finish_japanese_recipients(
         verb = "confesárselo" if JAPANESE_NONROMANTIC_CONFESSION.search(original_context) else "declararte"
         sentence = f"Ve a {verb} a {recipient} ahora mismo"
         return f"¡{sentence}!" if re.search(r"[!！]", compact) else f"{sentence}."
-    translation = _align_losing_opponent(translation, names, warnings)
+    translation = _align_short_japanese_roles(_align_losing_opponent(translation, names, warnings), names)
     restored = _restore_japanese_names(translation, names)
     # In a guarded address, the Japanese particle identifies the recipient of the declaration.
     recipient_after = rf"(?=\s+(?:{markers})\b)"
@@ -378,6 +403,24 @@ def _make_wanted_actor_explicit(text: str, names: tuple[_JapaneseName, ...]) -> 
         return text
     start, end = match.span('particle')
     return text[:start] + 'が' + text[end:]
+
+
+def _japanese_source_for_model(text: str, names: tuple[_JapaneseName, ...]) -> str:
+    text = _make_wanted_actor_explicit(text, names)
+    for entry in names:
+        if entry.kind != "character" or entry.mentions != 1 or not entry.appearances:
+            continue
+        marker = rf"(?<![A-Za-z0-9_]){re.escape(entry.marker)}"
+        reason = entry.appearances[0].reason
+        if reason == "sujeto con lugar":
+            text = re.sub(rf"{marker}(?={BARE_LOCATION.pattern})", entry.marker + "が", text)
+        elif reason == "vocativo exhortativo":
+            match = re.search(rf"{marker}(?={HORTATIVE_FORM}\s*(?:$|[。！？!?、，,…]))", text)
+            if match:
+                before = text[:match.start()].rstrip()
+                prefix = "、" if before and before[-1] not in "「『。、！？!?,，…" else ""
+                text = before + prefix + entry.marker + "、" + text[match.end():].lstrip()
+    return text
 
 
 WANTED_ACTOR_FORMS = {
@@ -779,7 +822,7 @@ class Translator(_LlamaServer):
                 glossary = japanese_glossary_terms(text, glossary, context, characters)
             text, names = _protect_japanese_names(text, source, target, context, glossary, characters)
         self.last_name_evidence, self.last_warnings = _name_evidence(names)
-        source_text = _make_wanted_actor_explicit(text, names)
+        source_text = _japanese_source_for_model(text, names)
         if self.translation_format == "pfml3":
             endpoint = "/v1/completions"
             model_fields, prompt_tokens = self._pfml3(source_text, source, target, context, glossary, names)
@@ -1124,7 +1167,7 @@ class LightTranslator:
         self.last_name_evidence, self.last_warnings = _name_evidence(names)
         guarded_source = text
         if names:
-            text = _marian_japanese_imperatives(_make_wanted_actor_explicit(text, names), names)
+            text = _marian_japanese_imperatives(_japanese_source_for_model(text, names), names)
         self._load(pair)
         sentences = self._sentences(" ".join(text.split()), pair)
         source_tokens = [self._source_tokens.encode(sentence, out_type=str) for sentence in sentences]

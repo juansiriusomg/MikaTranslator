@@ -28,7 +28,15 @@ LATIN_NAME = re.compile(r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ’'-]*(?: [A-ZÀ
 SIMPLE_READING = re.compile(r"[ぁ-ゖァ-ヺー ]{1,28}")
 CLAUSE_END = re.compile(r"[。！？!?、，,…\n]")
 TIME_ADJUNCT = r"(?:明日|明後日|今日|昨日|今朝|今夜|週末|今すぐ|今|さっき|最近|午後|午前|先に|後で|初めて|放課後(?:に)?|休憩中(?:に)?)"
-PLACE_ADJUNCT = r"(?:学校|教室|駅|家|部屋|店|家の前|玄関|病院|公園|会社|ここ|そこ|あそこ|こっち|そっち)"
+PLACE_ADJUNCT = (
+    r"(?:(?:校門|校舎|正門|裏門|学校|教室|駅|家|部屋|店|玄関|病院|公園|会社|入口)"
+    r"(?:の?(?:前|横|隣|そば|脇|向かい|近く|中|外|裏|奥))?|ここ|そこ|あそこ|こっち|そっち)"
+)
+BARE_LOCATION = re.compile(rf"\s*{PLACE_ADJUNCT}\s*に\s*(?:い(?:る|た|ない|て)|居(?:る|た|ない|て))")
+HORTATIVE_FORM = r"\s*(?:行こう|いこう|帰ろう|かえろう|戻ろう|始めよう|出よう)(?:ぜ|ぞ|よ|ね|か)?"
+HORTATIVE = re.compile(rf"{HORTATIVE_FORM}\s*$")
+HORTATIVE_OPENING = re.compile(r"\s*(?:じゃあ|じゃ|それじゃあ?|さて|よし|さあ|ほら|それなら|では)?\s*")
+DESTINATION = re.compile(r"\s*(?:へ|に|まで)\s*(?:行(?:く|き|った|って|こう)|向か|到着|戻る)")
 HUMAN_ACTION = (
     r"い(?:る|た|ない|て)(?![たっ])|居(?:る|た|ない|て)|来(?:た|て|る|ない)|"
     r"帰(?:る|った|って|らない)|待(?:つ|った|って|たない)|"
@@ -227,9 +235,16 @@ def _context_anchors(alias: str, lines: Sequence[str]) -> bool:
             left, right = _local_left(line, match.start()), _local_right(line, match.end())
             if match["title"] or _vocative(left, right):
                 return True
-            if not _literal(alias, left, right) and (_reason(right) or ANIMATE_ASSESSMENT.match(right)):
+            if not _literal(alias, left, right) and (
+                (_reason(right) and not BARE_LOCATION.match(right)) or ANIMATE_ASSESSMENT.match(right)
+            ):
                 return True
     return False
+
+
+def _has_destination_reference(alias: str, lines: Sequence[str]) -> bool:
+    return any(not match["title"] and DESTINATION.match(line[match.end():])
+               for line in lines for match in _mention_pattern((alias,)).finditer(line))
 
 
 def plausible_reference(text: str, alias: str) -> bool:
@@ -241,7 +256,7 @@ def plausible_reference(text: str, alias: str) -> bool:
             continue
         left, right = _local_left(text, match.start()), _local_right(text, match.end())
         if match["title"] or _vocative(left, right) or (
-            (not HAN.match(right) or _reason(right))
+            (not HAN.match(right) or _reason(right) or BARE_LOCATION.match(right) or HORTATIVE.fullmatch(right))
             and not _literal(alias, left, right)
         ):
             return True
@@ -360,6 +375,13 @@ def references(text: str, context: Sequence[str] | str | None, glossary: Mapping
             reason = "vocativo"
         elif _literal(alias, left, right):
             continue
+        elif BARE_LOCATION.match(right):
+            if not record or not _context_anchors(alias, sources) or _has_destination_reference(alias, sources):
+                continue
+            reason = "sujeto con lugar"
+        elif (record and HORTATIVE_OPENING.fullmatch(left) and HORTATIVE.fullmatch(right)
+              and _context_anchors(alias, sources) and not _has_destination_reference(alias, sources)):
+            reason = "vocativo exhortativo"
         elif reason := _reason(right):
             pass
         elif record and ANIMATE_ASSESSMENT.match(right):
