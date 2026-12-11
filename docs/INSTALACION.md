@@ -22,6 +22,14 @@ La traducción ligera usa OPUS-MT en CPU, con un modelo INT8 por par lingüísti
 
 El instalador agrega en `models/ocr` los reconocedores PP-OCRv5 para coreano y cirílico y los diccionarios de OpenCC para distinguir variantes del chino. También instala la rueda verificada de `py3langid` para identificar idiomas con un modelo local. Si una preparación complementaria falla, el instalador muestra una advertencia y puede terminar con código `0` cuando el entorno base está listo. Puedes reintentar los complementos con `REPARAR.bat`. [Recursos de RapidOCR](https://rapidai.github.io/RapidOCRDocs/main/en/model_list/) · [Diccionarios OpenCC](https://github.com/BYVoid/OpenCC/tree/ver.1.1.9/data/dictionary) · [py3langid](https://github.com/adbar/py3langid)
 
+La instalación de la actualización japonesa añade SudachiPy y el diccionario pequeño a `.runtime/linguistics` con versiones y hashes fijados para Windows x64. El análisis toma evidencia morfológica de ese recurso local. Si falta, Mika usa sus reglas integradas. Puedes agregar lecturas candidatas con un archivo `JMnedict.xml.gz` obtenido de EDRDG. El comando siguiente construye el índice en la misma carpeta. [Dependencias fijadas](../scripts/requirements-japanese.txt) · [Documentación de JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html) · [Licencia EDRDG](https://www.edrdg.org/edrdg/licence.html)
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m app.japanese_lexicon 'C:\Ruta\JMnedict.xml.gz'
+```
+
+`INSTALAR.bat -InstallJapaneseTranslator` prepara opcionalmente PLaMo 3 Translate 2B Q4_K_M. Ocupa 1,81 GB en disco y se verifica por SHA‑256. Para usarlo, selecciónalo en **Ajustes → Modelo japonés–español**. Hy‑MT3 sigue disponible como modelo general. El archivo y sus condiciones de uso pertenecen a Preferred Networks. [Revisión de PLaMo](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/tree/784723518cc5a92bdca184a79b4b9934c9543b2d) · [Licencia y usos permitidos](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF#license)
+
 ## Reparación
 
 Cierra la aplicación antes de reparar para que Windows libere las bibliotecas y ejecutables que se van a sustituir.

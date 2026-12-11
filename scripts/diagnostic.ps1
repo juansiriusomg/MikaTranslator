@@ -100,7 +100,11 @@ if (Test-Path -LiteralPath $inpaint -PathType Leaf) {
 }
 foreach ($type in $assets.Keys) {
     $asset = $assets[$type]
-    $label = if ($type -eq 'reviewer') { 'Revisor opcional' } else { 'Modelo predeterminado' }
+    $label = switch ($type) {
+        'reviewer' { 'Revisor opcional' }
+        'japanese' { 'Traductor japonés opcional' }
+        default { 'Modelo predeterminado' }
+    }
     $path = Join-Path $models $asset.Name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         Write-Host "$($label): pendiente de instalar."

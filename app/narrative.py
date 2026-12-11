@@ -30,11 +30,16 @@ def observations(regions):
         for kind, match in (('nombre declarado', name), ('pronombres declarados', pronouns)):
             if match:
                 result.append({'region': region['id'], 'kind': kind, 'value': match.group(1), 'evidence': match.group(0)})
+        for entity in region.get('name_evidence', ()):
+            if (entity.get('kind') == 'source_reading' and entity.get('alias')
+                    and entity.get('evidence') and entity['evidence'] in source_with_readings(region)):
+                result.append({'region': region['id'], 'kind': 'lectura escrita', 'value': entity['alias'],
+                               'reading': entity['display'], 'evidence': entity['evidence']})
     return result
 
 
 def excerpts(regions):
-    quotes = [r.get('translation') or r.get('original') for r in regions if not r.get('skip')]
+    quotes = [contextual_translation(r) or r.get('original') for r in regions if not r.get('skip')]
     quotes = [quote[:160] for quote in quotes if quote]
     if len(quotes) <= 3:
         return quotes
@@ -45,9 +50,16 @@ def contextual_translation(region):
     if region.get('manual_translation'):
         return region.get('translation', '')
     engine = region.get('translation_engine') or ''
-    if region.get('review') or region.get('name_evidence') or engine.startswith('OPUS-MT'):
+    if region.get('review') or region.get('refresh_translation') or region.get('name_evidence') or engine.startswith('OPUS-MT'):
         return ''
     return region.get('translation', '')
+
+
+def source_with_readings(region):
+    original = region.get('original', '')
+    if original != region.get('raw_ocr', original):
+        return original
+    return region.get('original_with_readings') or original
 
 
 def memory_snippets(text, past, notes):

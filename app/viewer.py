@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 
@@ -35,11 +35,17 @@ class Canvas(QGraphicsView):
         sx, sy = pixmap.width() / exact_size[0], pixmap.height() / exact_size[1]
         for region in regions:
             x, y, x1, y1 = region['box']
-            active = selected == region['id']
-            pen = QPen(QColor('#ffb567' if active else '#51e6bd'), 3 if active else 2)
+            active = bool(selected and selected == region['id'])
+            pen = QPen(QColor('#ffb567' if active else region.get('color', '#51e6bd')), 3 if active else 2)
             pen.setCosmetic(True)
-            item = scene.addRect(x * sx, y * sy, (x1 - x) * sx, (y1 - y) * sy, pen)
+            polygon = region.get('polygon')
+            if polygon:
+                item = scene.addPolygon(QPolygonF([QPointF(px * sx, py * sy) for px, py in polygon]), pen)
+            else:
+                item = scene.addRect(x * sx, y * sy, (x1 - x) * sx, (y1 - y) * sy, pen)
             item.setData(0, region['id'])
+            if region.get('tooltip'):
+                item.setToolTip(region['tooltip'])
         if self.auto_fit:
             self.fit()
         else:
@@ -150,10 +156,10 @@ class Viewer(QWidget):
     def show_pages(self, original, translated, size, regions, mode, selected=None, provisional=False, adjacent=None, rtl=False):
         self.right_frame.setVisible(mode in ('comparison', 'spread'))
         self.split_slider.setVisible(mode == 'slider' and translated is not None)
-        left_is_translation = mode == 'translated'
+        left_is_translation = mode in ('translated', 'audit', 'masks')
         self.left_title.setText('TRADUCCIÓN' if left_is_translation else 'ORIGINAL')
         self.right_title.setText('TRADUCCIÓN PRELIMINAR' if provisional else 'TRADUCCIÓN' if translated else 'TRADUCCIÓN PENDIENTE')
-        primary = translated if left_is_translation else original
+        primary = translated if mode in ('translated', 'background') or left_is_translation and translated is not None else original
         if mode == 'spread':
             primary = translated if translated is not None else original
             next_image, next_size = adjacent or (None, None)
@@ -167,7 +173,13 @@ class Viewer(QWidget):
                 self.left_title.setText('DESLIZA PARA COMPARAR')
             if mode == 'panels':
                 self.left_title.setText('VIÑETAS DETECTADAS' if regions else 'SIN VIÑETAS DETECTADAS')
-            self.left.display(primary, size, regions if mode in ('regions', 'panels') else (), selected)
+            if mode == 'background':
+                self.left_title.setText('FONDO SIN ROTULACIÓN' if translated is not None else 'FONDO PENDIENTE')
+            diagnostics = {'detections': 'DETECCIONES · CIAN PRINCIPAL, NARANJA COMPLEMENTARIA',
+                           'masks': 'MÁSCARAS Y ROTULACIÓN', 'audit': 'AUDITORÍA DE PÁGINA'}
+            if mode in diagnostics:
+                self.left_title.setText(diagnostics[mode] if regions else 'SIN ANOTACIONES GUARDADAS')
+            self.left.display(primary, size, regions if mode in ('regions', 'panels', *diagnostics) else (), selected)
             if mode == 'slider':
                 self.left.split_translation(translated, self.split_slider.value() / 100)
             self.right.display(translated if mode == 'comparison' else None, size)

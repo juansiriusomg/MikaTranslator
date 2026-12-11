@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Repair, [switch]$InstallReviewer)
+param([switch]$Repair, [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -198,6 +198,15 @@ try {
     Install-Complement 'install_ocr.py' 'El OCR adicional no se completo. RapidOCR base sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
     Install-Complement 'install_light.py' 'No se pudo preparar la traduccion ligera. Hy-MT3 sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
     Install-Complement 'install_inpaint.py' 'No se pudo preparar MI-GAN. La composicion basica sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
+    $linguistics = Join-Path $runtime 'linguistics'
+    & $uv pip install --python $python --target $linguistics --only-binary ':all:' --require-hashes -r (Join-Path $PSScriptRoot 'requirements-japanese.txt')
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'Sudachi no se pudo instalar. El análisis japonés integrado sigue disponible.'
+    }
+    $japaneseModel = Join-Path $models $assets.japanese.Name
+    if ($InstallJapaneseTranslator -or ($Repair -and (Test-Path -LiteralPath $japaneseModel -PathType Leaf))) {
+        Install-Model $assets.japanese
+    }
     $reviewerPath = Join-Path $models $assets.reviewer.Name
     if ($InstallReviewer -or ($Repair -and (Test-Path -LiteralPath $reviewerPath -PathType Leaf))) {
         Install-Model $assets.reviewer

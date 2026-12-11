@@ -48,3 +48,9 @@
 
 - Se versionó el estado actual como `v0.1.0`. Se verificaron el bundle de Git y la copia local de SQLite. [Versiones y recuperación](docs/VERSIONES.md)
 - La revisión detectó casos nuevos de nombres ambiguos y texto artístico que el sistema actual maneja de forma incorrecta. Se documentaron las brechas de la propuesta y el orden de evaluación para futuras mejoras. [Revisión de la actualización](docs/REVISION_ACTUALIZACION.md)
+
+## Implementación de la actualización integral
+
+- La rama `actualizacion-integral` se desarrolla en una copia separada de `v0.1.0`. Implementa evidencia de nombres por aparición, furigana, análisis lingüístico local, comparación de plantillas nativas, revisión selectiva y diagnósticos por página.
+- La ruta visual añade detección complementaria, agrupación reversible, interpretación y rotulación de efectos, máscaras con margen editable y auditoría. La primera página real pasó de tres a seis traducciones compuestas en la comparación del render.
+- Las 100 pruebas automatizadas pasaron. La medición sobre la obra real se ejecuta en una base separada. [Mediciones y alcance](docs/ACTUALIZACION_JAPONESA.md)

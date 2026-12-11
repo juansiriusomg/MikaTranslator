@@ -16,7 +16,7 @@ import tempfile
 import unicodedata
 import zipfile
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path, PurePosixPath
@@ -25,6 +25,8 @@ from threading import Lock
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from .text_coverage import art_candidates, fragment_row, overlap
 
 
 IMAGE_SUFFIXES = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
@@ -581,6 +583,9 @@ class _Line:
     vertical: bool
     first_pass: str | None = None
     engine: str = "PP-OCRv6"
+    diagnostic: dict = field(default_factory=dict)
+    style: dict | None = None
+    ruby: list[tuple[_Line, str]] = field(default_factory=list)
 
 
 def _neighbors(first: _Line, second: _Line, gray: np.ndarray) -> bool:
@@ -788,7 +793,7 @@ def _region_kind(boxes: list[Box], scale: np.ndarray, background: str, enclosure
     return "art_text" if background == "complex" else "unknown"
 
 
-def unread_balloon_count(image: Image.Image, regions: list[dict]) -> int:
+def _unread_balloon_boxes(image: Image.Image, regions: list[dict]) -> list[Box]:
     """Find closed balloons with glyph-sized marks and no corresponding OCR region."""
     sample = image.convert('L')
     sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
@@ -796,7 +801,7 @@ def unread_balloon_count(image: Image.Image, regions: list[dict]) -> int:
     scale = np.asarray((image.width / sample.width, image.height / sample.height))
     centers = [((box[0] + box[2]) / (2 * scale[0]), (box[1] + box[3]) / (2 * scale[1]))
                for region in regions if (box := _clip_box(region.get('box'), *image.size)) is not None]
-    count = 0
+    boxes = []
     for (x, y, x1, y1), contour, kind in _text_enclosures(gray):
         width, height = x1 - x, y1 - y
         if kind != 'dialogue' or width * height > gray.size * .14 or any(cv2.pointPolygonTest(contour, point, False) >= 0 for point in centers):
@@ -810,8 +815,81 @@ def unread_balloon_count(image: Image.Image, regions: list[dict]) -> int:
         textlike = sum(4 <= w <= width * .46 and 5 <= h <= height * .46 and 10 <= area <= width * height * .05
                        for _, _, w, h, area in components[1:])
         if textlike >= 3:
-            count += 1
-    return count
+            boxes.append(_scale_box((x, y, x1, y1), scale))
+    return boxes
+
+
+def unread_balloon_count(image: Image.Image, regions: list[dict]) -> int:
+    return len(_unread_balloon_boxes(image, regions))
+
+
+def _original_ink_remains(original, output, box, *, dual_polarity=False, light_ink=None) -> bool:
+    with original.crop(box).convert("L") as before, output.crop(box).convert("L") as after:
+        gray = np.asarray(before)
+        rendered = np.asarray(after)
+        masks = (gray >= 206, gray <= 92)
+        if light_ink is not None:
+            masks = (masks[0 if light_ink else 1],)
+        elif not dual_polarity:
+            masks = (masks[0 if float(np.median(gray)) < 113 else 1],)
+        for mask in masks:
+            if not 0.03 <= float(np.mean(mask)) <= .55 or int(np.count_nonzero(mask)) < 25:
+                continue
+            unchanged = np.abs(gray[mask].astype(np.int16) - rendered[mask]) <= 4
+            if float(np.mean(unchanged)) >= .94:
+                return True
+        return False
+
+
+def audit_page(original: Image.Image, output: Image.Image, regions: list[dict], *, trace=None) -> list[dict]:
+    """Check coverage in the source and look for preserved source glyphs in edited regions."""
+    if original.size != output.size:
+        raise ValueError("La página compuesta debe conservar las dimensiones del original.")
+    findings = []
+
+    def add(code, box, message, region_id=None):
+        findings.append({"code": code, "box": list(box), "region_id": region_id, "message": message})
+
+    for box in _unread_balloon_boxes(original, regions)[:12]:
+        add("unread_balloon", box, "El control de cobertura encontró un posible globo con texto sin OCR.")
+    diagnostics = trace or {}
+    detection = diagnostics.get("detection") or diagnostics
+    japanese = detection.get("japanese_coverage") or detection.get("source_language") == "ja" or any(
+        region.get("language") == "ja" or _KANA.search(region.get("original") or "") for region in regions)
+    if not japanese:
+        return findings
+    occupied = [box for region in regions if (box := _clip_box(region.get("box"), *original.size)) is not None]
+    for candidate in art_candidates(original, exclude=occupied, limit=6):
+        if len(candidate.fragments) < (3 if candidate.light_ink else 4):
+            continue
+        if any(overlap(candidate.box, item["box"]) > .70 for item in findings):
+            continue
+        if _original_ink_remains(original, output, candidate.box, light_ink=candidate.light_ink):
+            add("unread_art", candidate.box, "La auditoría encontró un posible texto artístico sin OCR.")
+
+    composed = None
+    if "render" in diagnostics:
+        # The renderer already reports why an untouched region retains its source text.
+        composed = {str(entry["region_id"]) for entry in diagnostics["render"]}
+    for index, region in enumerate(regions, 1):
+        original_text = (region.get("original") or "").strip()
+        replacement = (region.get("translation") or "").strip()
+        if region.get("skip") or not replacement or original_text == replacement or not _CJK_GLYPH.search(original_text):
+            continue
+        region_id = str(region.get("id") or index)
+        if composed is not None and region_id not in composed:
+            continue
+        box = _clip_box(region.get("box"), *original.size)
+        if box is None:
+            continue
+        glyphs = region.get("glyph_boxes") or (box,)
+        artistic = region.get("kind") in ("sfx", "art_text")
+        for raw in glyphs:
+            glyph = _clip_box(raw, *original.size)
+            if glyph is not None and _original_ink_remains(original, output, glyph, dual_polarity=artistic):
+                add("source_ink", glyph, "La auditoría detectó posible tinta japonesa residual después de componer.", region_id)
+                break
+    return findings
 
 
 def _windows_ocr(image: Image.Image, regions: list[dict]) -> None:
@@ -863,8 +941,219 @@ def _windows_ocr(image: Image.Image, regions: list[dict]) -> None:
             region.update(ocr_candidate=alternative, ocr_candidate_engine="Windows OCR")
 
 
-def detect_regions(image: Image.Image, reading_order: str, source_language: str = "auto", *, secondary_ocr: bool = False) -> list[dict]:
-    """Detect and group OCR lines into spatial regions with page-space coordinates."""
+def _trace_lines(trace, source, detected, strings, scores, scale, size, offset=(0, 0), refinements=None):
+    strings = strings if strings is not None else ()
+    scores = scores if scores is not None else ()
+    refinements = refinements or {}
+    lines = []
+    for index, raw in enumerate(detected if detected is not None else ()):
+        points = np.asarray(raw) * scale + offset
+        text = strings[index].strip() if index < len(strings) else ""
+        score = float(scores[index]) if text and index < len(scores) and math.isfinite(scores[index]) else None
+        detection_id = f"d{len(trace['detections']) + 1:04d}" if trace is not None else ""
+        valid = points.shape == (4, 2) and np.isfinite(points).all()
+        box = _box_for(points, *size) if valid else None
+        polygon = np.rint(points).astype(int).tolist() if valid else []
+        valid = bool(box and box[2] - box[0] >= 3 and box[3] - box[1] >= 3)
+        diagnostic = {"id": detection_id, "source": source, "box": list(box) if box else [],
+                      "polygon": polygon, "text": text, "confidence": round(score, 4) if score is not None else None,
+                      "status": "proposed" if valid else "rejected"}
+        if not valid:
+            diagnostic["reason"] = "Geometría inválida"
+        if trace is not None:
+            trace["detections"].append(diagnostic)
+        if valid:
+            vertical = box[3] - box[1] >= 1.45 * (box[2] - box[0])
+            lines.append(_Line(box, polygon, text, score, _script_language(text), vertical,
+                               refinements.get(index), "PP-OCRv6", diagnostic))
+    return lines
+
+
+def _coverage_line_score(line):
+    return line.confidence or 0.0
+
+
+def _select_coverage_line(proposed, lines, *, fragmented=False):
+    proposed_trace = proposed.diagnostic
+    if any(overlap(proposed.box, ruby.box) >= .68 and _area(proposed.box) < 2 * _area(ruby.box)
+           for line in lines for ruby, _ in line.ruby):
+        proposed_trace.update(status="duplicate", reason="El detalle pertenece a una lectura furigana ya vinculada")
+        return
+    matching = [line for line in lines if overlap(proposed.box, line.box) >= .61]
+    relevant = [line for line in matching if _area(line.box) <= 2.0 * _area(proposed.box)]
+    if not proposed.text or not (proposed.language in ("ja", "han")) or _coverage_line_score(proposed) < .78:
+        proposed_trace.update(status="rejected", reason="Lectura japonesa insuficiente")
+        return
+    for previous in matching:
+        old_score = _coverage_line_score(previous)
+        is_same_text = previous.text == proposed.text
+        if previous.ruby or previous not in relevant or old_score >= .82 or (old_score >= .75 and (is_same_text or not fragmented)):
+            proposed_trace.update(status="duplicate", reason="Coincide con una detección mejor establecida")
+            return
+        if not fragmented and len(previous.text) > len(proposed.text) and old_score >= .58:
+            proposed_trace.update(status="duplicate", reason="El recorte tiene una lectura parcial")
+            return
+        if not fragmented and old_score + .045 >= _coverage_line_score(proposed):
+            proposed_trace.update(status="duplicate", reason="El recorte no mejora la confianza")
+            return
+        if fragmented and len(proposed.text) < len(previous.text) and old_score >= .75:
+            proposed_trace.update(status="duplicate", reason="La lectura original tiene más caracteres")
+            return
+    if len(relevant) == 1 and relevant[0].text and relevant[0].text != proposed.text:
+        proposed.first_pass = relevant[0].text
+    for previous in relevant:
+        previous.diagnostic.update(status="replaced", reason="Otra lectura cubre la misma región")
+        lines.remove(previous)
+    lines.append(proposed)
+
+
+def _tile_windows(width, height, focus):
+    if max(width, height) < 1400:
+        return []
+    side = 942
+
+    def starts(length):
+        if length <= side:
+            return (0,)
+        divisions = math.ceil((length - side) / (side * .79))
+        return tuple(round(index * (length - side) / divisions) for index in range(divisions + 1))
+
+    boxes = [(x, y, min(x + side, width), min(y + side, height)) for y in starts(height) for x in starts(width)]
+    if focus:
+        selected = []
+        remaining = list(focus)
+        while boxes and remaining and len(selected) < 4:
+            window = max(boxes, key=lambda item: sum(overlap(item, piece) for piece in remaining))
+            if not any(overlap(window, piece) > 0 for piece in remaining):
+                break
+            selected.append(window)
+            boxes.remove(window)
+            remaining = [piece for piece in remaining if overlap(window, piece) < .88]
+        return selected
+    if len(boxes) <= 4:
+        return boxes
+    step = (len(boxes) - 1) / 3
+    return [boxes[round(index * step)] for index in range(4)]
+
+
+def _recognize_coverage(image, lines, trace, checkpoint, enclosures, scale):
+    confirmed = [line.box for line in lines if (len(line.text) >= 2 and _coverage_line_score(line) >= .80) or line.ruby]
+    confirmed.extend(ruby.box for line in lines for ruby, _ in line.ruby)
+    candidates = art_candidates(image, exclude=confirmed, limit=6)
+    art_tiles = []
+    for candidate in candidates:
+        if _matching_enclosure(list(candidate.fragments), scale, enclosures):
+            continue
+        if checkpoint:
+            checkpoint()
+        x0, y0, x1, y1 = _expanded(candidate.box, 6, 5, image.size)
+        chip = np.asarray(image.crop(_expanded(candidate.box, 2, 2, image.size)).convert("L"))
+        variants = [fragment_row(image, candidate)]
+        for ink in (chip >= 182, chip <= 126):
+            if .045 <= float(np.mean(ink)) <= .64:
+                isolated = np.where(ink, 0, 255).astype(np.uint8)
+                isolated = cv2.copyMakeBorder(isolated, 10, 10, 10, 10, cv2.BORDER_CONSTANT, value=255)
+                variants.append(cv2.cvtColor(isolated, cv2.COLOR_GRAY2BGR))
+        results = []
+        with _OCR_LOCK:
+            engine = _ocr_engine()
+            for raster in variants:
+                _, strings, scores = engine(raster, use_det=False, use_cls=False, use_rec=True)
+                if strings and scores:
+                    results.append((strings[0], scores[0]))
+        eligible = [(text, score) for text, score in results if len(re.sub(r"\W", "", text)) >= max(2, len(candidate.fragments) - 1)]
+        best = max(eligible or results, key=lambda item: item[1], default=("", 0.0))
+        strings, scores = (best[0],), (best[1],)
+        proposed = _trace_lines(trace, "fragmentos", [[[x0, y0], [x1 - 1, y0], [x1 - 1, y1 - 1], [x0, y1 - 1]]],
+                                strings, scores, np.ones(2), image.size)[0]
+        proposed.style = {"rotation": candidate.angle, "fragments": [list(box) for box in candidate.fragments],
+                          "light_ink": candidate.light_ink}
+        proposed.diagnostic["alternatives"] = [{"text": text, "confidence": round(float(score), 4)}
+                                                 for text, score in results if text != proposed.text]
+        if trace is not None:
+            trace["passes"].append({"source": "fragmentos", "box": list(candidate.box), "detections": 1})
+        if len(re.sub(r"\W", "", proposed.text)) >= max(2, len(candidate.fragments) - 1):
+            _select_coverage_line(proposed, lines, fragmented=True)
+        else:
+            proposed.diagnostic.update(status="rejected", reason="Faltan caracteres de la agrupación")
+        if proposed.diagnostic["status"] == "rejected":
+            art_tiles.append(candidate.box)
+
+    focus = art_tiles + [line.box for line in lines if _coverage_line_score(line) < .70]
+    if not focus and lines and max(image.size) >= 1400:
+        focus = _unread_balloon_boxes(image, [{"box": line.box} for line in lines])
+    windows = _tile_windows(*image.size, focus) if focus or not lines else ()
+    for tile in windows:
+        if checkpoint:
+            checkpoint()
+        crop = np.asarray(image.crop(tile).convert("RGB"))
+        with _OCR_LOCK:
+            detected, strings, scores = _ocr_engine()(cv2.cvtColor(crop, cv2.COLOR_RGB2BGR),
+                                                       use_det=True, use_cls=True, use_rec=True)
+        tile_lines = _trace_lines(trace, "ventanas", detected, strings, scores, np.ones(2), image.size, tile[:2])
+        if trace is not None:
+            trace["passes"].append({"source": "ventanas", "box": list(tile), "detections": len(tile_lines)})
+        for line in tile_lines:
+            distances = (line.box[0] - tile[0], line.box[1] - tile[1], tile[2] - line.box[2], tile[3] - line.box[3])
+            internal = (tile[0] > 0, tile[1] > 0, tile[2] < image.width, tile[3] < image.height)
+            if any(edge and distance < 6 for edge, distance in zip(internal, distances)):
+                line.diagnostic.update(status="rejected", reason="Posible recorte en el borde del mosaico")
+                continue
+            _select_coverage_line(line, lines)
+
+
+_RUBY_READING = re.compile(r"[\u3041-\u3096\u30a1-\u30faー]{2,7}")
+_RUBY_BASE = re.compile(r"[\u3400-\u9fff々]{1,3}")
+
+
+def _ruby_relation(base: Box, reading: Box, vertical: bool) -> str | None:
+    if vertical:
+        along, cross = 1, 0
+        gap = reading[0] - base[2]
+    else:
+        along, cross = 0, 1
+        gap = base[1] - reading[3]
+    base_length = base[along + 2] - base[along]
+    ruby_length = reading[along + 2] - reading[along]
+    base_size = base[cross + 2] - base[cross]
+    ruby_size = reading[cross + 2] - reading[cross]
+    if not -.05 * base_size <= gap <= .54 * base_size or not .17 * base_size <= ruby_size <= .63 * base_size:
+        return None
+    shared_span = min(base[along + 2], reading[along + 2]) - max(base[along], reading[along])
+    center_delta = abs((base[along] + base[along + 2]) - (reading[along] + reading[along + 2])) / 2
+    if shared_span < .70 * min(base_length, ruby_length) or center_delta > .31 * max(base_length, ruby_length):
+        return None
+    if not .34 * base_length <= ruby_length <= 1.68 * base_length:
+        return None
+    return "vertical" if vertical else "horizontal"
+
+
+def _with_furigana(lines: list[_Line]) -> list[_Line]:
+    """Associate a small reading only when it has one plausible nearby base."""
+    bases = [line for line in lines if line.style is None and _coverage_line_score(line) >= .80 and _RUBY_BASE.fullmatch(line.text)]
+    readings = [line for line in lines if line.style is None and _coverage_line_score(line) >= .84 and _RUBY_READING.fullmatch(line.text)]
+    annotations = set()
+    for reading in readings:
+        candidates = []
+        for base in bases:
+            width, height = base.box[2] - base.box[0], base.box[3] - base.box[1]
+            for vertical in (False, True):
+                if (vertical and width > 1.42 * height) or (not vertical and height > 1.42 * width):
+                    continue
+                if relation := _ruby_relation(base.box, reading.box, vertical):
+                    candidates.append((base, relation))
+        if len(candidates) == 1:
+            base, relation = candidates[0]
+            base.ruby.append((reading, relation))
+            reading.diagnostic.update(status="annotation", reason="Lectura pequeña alineada con una única base kanji")
+            annotations.add(id(reading))
+    return [line for line in lines if id(line) not in annotations]
+
+
+def detect_regions(image: Image.Image, reading_order: str, source_language: str = "auto", *,
+                   secondary_ocr: bool = False, hybrid: bool = False, trace: dict | None = None,
+                   checkpoint=None) -> list[dict]:
+    """Detect and group OCR lines, optionally recording each pass in original page coordinates."""
     rtl = _right_to_left(reading_order)
     sample = image.convert("RGB")
     sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
@@ -872,37 +1161,38 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
     manual = _manual_language(source_language)
     requested = manual.lower()
     refinements = {}
+    if trace is not None:
+        trace.update(passes=[], detections=[], groups=[], source_language=requested or "auto")
     with _OCR_LOCK:
         engine = _ocr_engine(requested) if requested in _EXTENDED_RECOGNIZERS else _ocr_engine()
         detected, strings, scores = engine(pixels, use_det=True, use_cls=True, use_rec=True)
         if not manual and detected is not None and len(detected):
             strings, scores, refinements = _recover_extra_scripts(pixels, detected, strings, scores)
-    if detected is None or len(detected) == 0:
-        return []
 
-    strings = strings if strings is not None else ()
-    scores = scores if scores is not None else ()
     scale = np.asarray((image.width / sample.width, image.height / sample.height))
-    lines = []
-    for index, polygon in enumerate(detected):
-        points = np.asarray(polygon) * scale
-        if points.shape != (4, 2) or not np.isfinite(points).all():
-            continue
-        box = _box_for(points, image.width, image.height)
-        text = strings[index].strip() if index < len(strings) else ""
-        language = manual or _script_language(text)
-        if box[2] - box[0] < 3 or box[3] - box[1] < 3:
-            continue
-        score = float(scores[index]) if text and index < len(scores) and math.isfinite(scores[index]) else None
-        vertical = box[3] - box[1] >= 1.45 * (box[2] - box[0])
-        initial = refinements[index][1] if index in refinements else None
-        recognizer = "PP-OCRv5" if requested in _EXTENDED_RECOGNIZERS or index in refinements else "PP-OCRv6"
-        lines.append(_Line(box, np.rint(points).astype(int).tolist(), text, score, language, vertical, initial, recognizer))
-
+    lines = _trace_lines(trace, "principal", detected, strings, scores, scale, image.size,
+                         refinements={index: value[1] for index, value in refinements.items()})
+    for line in lines:
+        if manual:
+            line.language = manual
+        if requested in _EXTENDED_RECOGNIZERS or line.first_pass is not None:
+            line.engine = "PP-OCRv5"
+    if trace is not None:
+        trace["passes"].append({"source": "principal", "box": [0, 0, *image.size], "detections": len(lines)})
     gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
     panels = _panels_for(gray, scale, rtl)
     enclosures = _text_enclosures(gray)
+    han = "\n".join(line.text for line in lines if line.language == "han")
+    japanese = requested == "ja" or (not manual and (
+        any(line.language == "ja" for line in lines) or (rtl and (not lines or (han and _language(han, "", rtl) == "ja")))))
+    if trace is not None:
+        trace["japanese_coverage"] = bool(japanese)
+    if japanese:
+        lines = _with_furigana(lines)
+        if hybrid:
+            _recognize_coverage(image, lines, trace, checkpoint, enclosures, scale)
     groups = _reading_order(_group_lines(lines, np.asarray(image.convert("L"))), rtl)
+
     regions = []
     for index, group in enumerate(groups, 1):
         scores = [line.confidence for line in group if line.confidence is not None]
@@ -923,10 +1213,20 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
         box = _union(boxes)
         panel = next((item["id"] for item in panels if _contains(item["box"], box)), None)
         kind = _region_kind(boxes, scale, background, enclosures)
+        style = next((line.style for line in group if line.style is not None), None)
+        if japanese and kind in ("art_text", "unknown") and recognized:
+            from .sfx import recognize_effect
+            if scores and min(scores) >= .79 and recognize_effect(recognized):
+                kind = "sfx"
+            elif style is not None:
+                kind = "art_text"
         if kind == "art_text":
             flags.append("Texto sobre una ilustración. Comprueba si es una onomatopeya o un elemento decorativo")
         elif kind == "unknown":
             flags.append("Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento")
+        ruby_lines = [ruby for line in group for ruby, _ in line.ruby]
+        if ruby_lines:
+            box = _union(boxes + [ruby.box for ruby in ruby_lines])
         region = {
             "id": f"r{index:04d}",
             "box": list(box),
@@ -935,14 +1235,33 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             "confidence": round(min(scores), 4) if scores else None,
             "language": language,
             "ocr_engine": " / ".join(sorted({line.engine for line in group})),
-            "glyph_boxes": [list(box) for box in boxes],
-            "polygons": [line.polygon for line in group],
+            "glyph_boxes": [list(line.box) for line in group + ruby_lines],
+            "polygons": [line.polygon for line in group + ruby_lines],
             "vertical": group[0].vertical,
             "background": background,
             "kind": kind,
             "panel_id": panel,
             "flags": flags,
         }
+        if ruby_lines:
+            region["furigana"] = [{"base": line.text, "reading": ruby.text, "box": list(ruby.box),
+                                   "base_box": list(line.box), "relation": relation,
+                                   "confidence": round(_coverage_line_score(ruby), 4)}
+                                  for line in group for ruby, relation in line.ruby]
+            region["original_with_readings"] = delimiter.join(
+                line.text + "".join(f"（{reading.text}）" for reading, _ in line.ruby) for line in group if line.text)
+        if style is not None:
+            region["detected_style"] = style
+            if kind == "sfx":
+                region["sfx_rotation_guess"] = style["rotation"]
+        if trace is not None:
+            for line in group:
+                line.diagnostic["status"] = "kept" if line.text else "unread"
+                if line.first_pass is not None:
+                    line.diagnostic["initial_text"] = line.first_pass
+            trace["groups"].append({"region_id": region["id"],
+                                    "detection_ids": [line.diagnostic["id"] for line in group + ruby_lines],
+                                    "box": list(box), "kind": kind, "language": language})
         if any(line.first_pass is not None for line in group):
             region["ocr_first_pass"] = delimiter.join(line.first_pass if line.first_pass is not None else line.text for line in group)
         regions.append(region)
@@ -1079,7 +1398,7 @@ def _migan_fill(session, array: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return cleaned
 
 
-def _complex_glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair):
+def _complex_glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair, mask_margin=0):
     if min(box[0], box[1], image.width - box[2], image.height - box[3]) < 3:
         return None
     line_w, line_h = box[2] - box[0], box[3] - box[1]
@@ -1097,6 +1416,10 @@ def _complex_glyph_patch(image: Image.Image, box: Box, polygon: list | None, rep
     if foreground is None:
         return None
     mask, brightness = foreground
+    mask = _resize_glyph_mask(mask, allowed, mask_margin)
+    area = np.count_nonzero(mask)
+    if not 0 < area <= .42 * np.count_nonzero(allowed):
+        return None
     cleaned = repair(array, mask)
     return outer, Image.fromarray(cleaned), Image.fromarray(mask), brightness
 
@@ -1112,7 +1435,57 @@ def _flat_glyph_mask(contrast: np.ndarray, allowed: np.ndarray, foreground: np.n
     return connected[labels].astype(np.uint8) * 255
 
 
-def _glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair=None, *, flat_balloon: bool = False) -> tuple[Box, Image.Image, Image.Image, int] | None:
+def _resize_glyph_mask(mask, support, adjustment):
+    radius = min(4, abs(adjustment))
+    if not radius:
+        return mask
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+    changed = cv2.dilate(mask, kernel) if adjustment > 0 else cv2.erode(mask, kernel)
+    return cv2.bitwise_and(changed, support)
+
+
+def _isolated_ink_on_white(array, support, adjustment):
+    """Clean dark ink islands on pale paper while preserving strokes connected to the boundary."""
+    gray = cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
+    dark = gray < 176
+    interior = support > 0
+    area = np.count_nonzero(interior)
+    white = gray >= 226
+    if not area or np.count_nonzero(white & interior) < .72 * area:
+        return None
+    _, labels, components, _ = cv2.connectedComponentsWithStats(dark.astype(np.uint8))
+    inside = np.bincount(labels[interior], minlength=len(components))
+    sizes = components[:, cv2.CC_STAT_AREA]
+    candidates = (inside == sizes) & (inside >= max(6, area * .00065)) & (inside <= area * .12)
+    candidates[0] = False
+    strong = candidates[labels]
+    total_dark = np.count_nonzero(dark & interior)
+    if np.count_nonzero(candidates) < 3 or np.count_nonzero(strong) < .70 * total_dark:
+        return None
+    radius = 3
+    grown = cv2.dilate(strong.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))) > 0
+    boundary_strokes = dark & ~strong
+    protect = cv2.dilate(boundary_strokes.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    if np.any(strong & protect):
+        return None
+    pixels = array[white & interior]
+    background = np.median(pixels, axis=0).astype(np.uint8)
+    tint = np.max(np.abs(pixels.astype(np.int16) - background), axis=1)
+    if np.mean(tint <= 10) < .87:
+        return None
+    contrast = _brightness(background) - gray.astype(np.int16)
+    mask = _flat_glyph_mask(contrast, (interior & grown & ~protect).astype(np.uint8), strong, radius)
+    mask = _resize_glyph_mask(mask, (interior & ~protect).astype(np.uint8) * 255, adjustment)
+    if not np.any(mask) or np.count_nonzero(mask) > .44 * area:
+        return None
+    cleaned = array.copy()
+    cleaned[mask > 0] = background
+    return cleaned, mask, _brightness(background)
+
+
+def _glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair=None, *, flat_balloon: bool = False,
+                 artistic: bool = False, mask_margin: int = 0, white_islands: bool = False
+                 ) -> tuple[Box, Image.Image, Image.Image, int] | None:
     crop = _glyph_crop(image, box, polygon, 6)
     if crop is None:
         return None
@@ -1122,29 +1495,43 @@ def _glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair=None
     ring = array[allowed == 0]
     background = _uniform_color(ring)
     if background is None:
-        return _complex_glyph_patch(image, box, polygon, repair) if repair is not None else None
+        islands = _isolated_ink_on_white(array, glyph_area, mask_margin) if white_islands and polygon else None
+        if islands is not None:
+            cleaned, mask, brightness = islands
+            return outer, Image.fromarray(cleaned), Image.fromarray(mask), brightness
+        return _complex_glyph_patch(image, box, polygon, repair, mask_margin) if repair is not None else None
 
     brightness = _brightness(background)
     gray = cv2.cvtColor(array, cv2.COLOR_RGB2GRAY).astype(np.int16)
     contrast = brightness - gray if brightness > 124 else gray - brightness
+    uniform_ring = np.max(np.abs(ring.astype(np.int16) - background), axis=1) <= 10
+    dual_polarity = artistic and float(np.mean(uniform_ring)) >= .85
+    if dual_polarity:
+        contrast = np.max(np.abs(array.astype(np.int16) - background), axis=2)
     foreground = ((contrast > 18) & (allowed > 0)).astype(np.uint8) * 255
     filled_fraction = np.count_nonzero(foreground) / max(1, np.count_nonzero(allowed))
     if not 0.001 <= filled_fraction <= 0.55:
         return None
 
-    if flat_balloon and brightness >= 225 and int(np.ptp(background)) <= 12:
-        similar = np.max(np.abs(ring.astype(np.int16) - background), axis=1) <= 10
-        if np.mean(similar) >= 0.80:
-            radius = max(3, min(6, min(box[2] - box[0], box[3] - box[1]) // 30))
-            flat_mask = _flat_glyph_mask(contrast, glyph_area, foreground, radius)
-            if 0 < np.count_nonzero(flat_mask) <= 0.60 * np.count_nonzero(glyph_area):
-                # Flat paper takes its sampled color exactly. A Telea blend can
-                # pull a faint remnant of the old stroke back into the mask.
-                cleaned = array.copy()
-                cleaned[flat_mask != 0] = background
-                return outer, Image.fromarray(cleaned), Image.fromarray(flat_mask), brightness
+    flat_paper = flat_balloon and brightness >= 225 and int(np.ptp(background)) <= 12 and float(np.mean(uniform_ring)) >= .80
+    if flat_paper or dual_polarity:
+        radius = max(3, min(6, min(box[2] - box[0], box[3] - box[1]) // 30))
+        support = allowed if dual_polarity else glyph_area
+        flat_mask = _flat_glyph_mask(contrast, support, foreground, radius)
+        flat_mask = _resize_glyph_mask(flat_mask, support, mask_margin)
+        maximum = .64 if dual_polarity else .60
+        if 0 < np.count_nonzero(flat_mask) <= maximum * np.count_nonzero(support):
+            # Flat backgrounds take their sampled color exactly, including both tones of outlined text.
+            cleaned = array.copy()
+            cleaned[flat_mask != 0] = background
+            return outer, Image.fromarray(cleaned), Image.fromarray(flat_mask), brightness
+        if dual_polarity:
+            return None
 
     mask = cv2.bitwise_and(cv2.dilate(foreground, kernel), allowed)
+    mask = _resize_glyph_mask(mask, allowed, mask_margin)
+    if not np.any(mask):
+        return None
     cleaned = cv2.inpaint(array, mask, 3, cv2.INPAINT_TELEA)
     return outer, Image.fromarray(cleaned), Image.fromarray(mask), brightness
 
@@ -1494,7 +1881,17 @@ def _typeset(text: str, bounds: Box, region: dict, image_size: tuple[int, int], 
     return None
 
 
-def render_page(image: Image.Image, regions: list[dict], *, target_language: str = "") -> tuple[Image.Image, list[str]]:
+def _mask_reaches_box(patch_box: Box, mask: Image.Image, protected: Box) -> bool:
+    left, top = max(patch_box[0], protected[0]), max(patch_box[1], protected[1])
+    right, bottom = min(patch_box[2], protected[2]), min(patch_box[3], protected[3])
+    if left >= right or top >= bottom:
+        return False
+    area = (left - patch_box[0], top - patch_box[1], right - patch_box[0], bottom - patch_box[1])
+    return mask.crop(area).getbbox() is not None
+
+
+def render_page(image: Image.Image, regions: list[dict], *, target_language: str = "", trace: dict | None = None,
+                repair_cache=None, background_only: bool = False) -> tuple[Image.Image, list[str]]:
     """Render translated text over safe glyph repairs and report regions requiring review."""
     output = image.convert("RGB")
     warnings = []
@@ -1503,21 +1900,34 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
     neural_count = 0
     enclosures = None
     scale = None
+    if trace is not None:
+        trace["render"] = []
 
-    def repair_glyphs(array, mask):
-        nonlocal session, neural_count
+    def run_repair(array, mask):
+        nonlocal session
         if session is None:
             session = _open_migan()
-        cleaned = _migan_fill(session, array, mask)
+        return _migan_fill(session, array, mask)
+
+    def repair_glyphs(array, mask):
+        nonlocal neural_count
+        cleaned = repair_cache.apply(array, mask, run_repair) if repair_cache is not None else run_repair(array, mask)
         neural_count += 1
         return cleaned
 
     boxes = [_clip_box(region.get("box"), *output.size) for region in regions]
-    for index, (region, box) in enumerate(zip(regions, boxes), 1):
+    footprints = []
+    for region, box in zip(regions, boxes):
+        glyphs = [_clip_box(raw, *output.size) for raw in region.get("glyph_boxes") or ()]
+        detailed = len(glyphs) > 1 and all(glyphs) and not region.get("manual")
+        footprints.append([_expanded(glyph, 2, 2, output.size) for glyph in glyphs] if detailed else [box] if box else [])
+    pending = [(index, False) for index in range(len(regions))]
+    for position, precise in pending:
+        region, box = regions[position], boxes[position]
         if region.get("skip"):
             continue
-        label = str(region.get("id") or index)
-        if region.get("raw_ocr", region.get("original")) == region.get("original"):
+        label = str(region.get("id") or position + 1)
+        if not precise and region.get("raw_ocr", region.get("original")) == region.get("original"):
             warnings.extend(f"{label}: {flag}." for flag in region.get("flags", ()))
         translated = unicodedata.normalize("NFC", str(region.get("translation") or "")).strip()
         if not translated:
@@ -1526,7 +1936,10 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warnings.append(f"{label}: la región editada está fuera de la página.")
             continue
 
-        neighbors = [other for i, other in enumerate(boxes, 1) if i != index and other is not None] + painted
+        if precise:
+            neighbors = [glyph for i, group in enumerate(footprints) if i != position for glyph in group] + painted
+        else:
+            neighbors = [other for i, other in enumerate(boxes) if i != position and other is not None] + painted
         source_boxes = region.get("glyph_boxes") or ([box] if region.get("original") else [])
         glyphs = [_clip_box(glyph, *output.size) for glyph in source_boxes]
         space = None
@@ -1537,24 +1950,42 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                 enclosures = _text_enclosures(np.asarray(sample))
                 scale = np.asarray((image.width / sample.width, image.height / sample.height))
             space = _balloon_space(image, box, glyphs, neighbors, enclosures, scale)
+        effect = None
+        layout = None
         try:
-            layout = _typeset_balloon(translated, space, region, output.size, target_language) if space is not None else None
+            if space is not None:
+                layout = _typeset_balloon(translated, space, region, output.size, target_language)
             if layout is None:
                 bounds = box if region.get("manual") and not region.get("glyph_boxes") else _layout_box(image, box, neighbors)
-                layout = _typeset(translated, bounds, region, output.size, target_language)
-                if space is not None and layout is not None and not _ink_fits(space, layout):
-                    layout = None
+                if space is None and region.get("kind") == "sfx":
+                    from .art_lettering import layout_effect
+                    path = _select_font(translated, target_language, str(region.get("font_path") or ""), comic=True,
+                                        italic=bool(region.get("italic")))
+                    effect = layout_effect(translated, bounds, region, font_at_size=lambda size: _font(size, path))
+                else:
+                    layout = _typeset(translated, bounds, region, output.size, target_language)
+                    if space is not None and layout is not None and not _ink_fits(space, layout):
+                        layout = None
         except OSError as error:
             reason = str(error) if str(error).startswith(("No hay una fuente", "La fuente seleccionada")) else "No se pudo abrir la fuente seleccionada."
             warnings.append(f"{label}: {reason}")
             continue
-        if layout is None:
-            warnings.append(f"{label}: la traducción no cabe con un tamaño legible.")
+        collision = f"{label}: el texto se superpone con otra región."
+        if effect is None and layout is None:
+            warnings.append(collision if precise else f"{label}: la traducción no cabe con un tamaño legible.")
             continue
 
-        text, font, spacing, stroke, position, footprint, slant = layout
+        footprint = effect.footprint if effect is not None else layout[5]
         if any(_box_overlaps(footprint, other) for other in neighbors):
-            warnings.append(f"{label}: el texto se superpone con otra región.")
+            can_retry = not precise and not any(_box_overlaps(footprint, box) for box in painted) and any(
+                i != position and len(footprints[i]) > 1 and _box_overlaps(footprint, other)
+                for i, other in enumerate(boxes) if other is not None)
+            if can_retry:
+                # Keep successful original layouts first. A retry may then use the space between
+                # distinct source glyph boxes without displacing a translation already painted.
+                pending.append((position, True))
+            else:
+                warnings.append(collision)
             continue
 
         polygons = region.get("polygons") or []
@@ -1563,11 +1994,18 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         before_repairs = neural_count
         repair_failure = ""
         repair = repair_glyphs if region.get("repair_complex") or region.get("complex_repair") else None
+        mask_margin = region.get("mask_margin", 0)
+        mask_margin = max(-3, min(mask_margin, 4)) if isinstance(mask_margin, int) else 0
+        artistic = space is None and region.get("kind") in ("sfx", "art_text")
+        white_islands = (region.get("language") == "ja" and region.get("vertical") and region.get("kind") != "sfx"
+                         and (region.get("confidence") or 0) >= .66 and len(str(region.get("original", ""))) >= 3)
         for j, line in enumerate(glyphs):
             if line is None:
                 break
             try:
-                patch = _glyph_patch(output, line, polygons[j] if j < len(polygons) else None, repair, flat_balloon=space is not None)
+                patch = _glyph_patch(output, line, polygons[j] if j < len(polygons) else None, repair,
+                                     flat_balloon=space is not None, artistic=artistic, mask_margin=mask_margin,
+                                     white_islands=white_islands)
             except _InpaintError as error:
                 repair_failure = str(error)
                 break
@@ -1580,6 +2018,10 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warning = "se conservó el texto original porque la limpieza requiere revisión."
             warnings.append(f"{label}: {warning} {repair_failure}".strip())
             continue
+        if precise and any(_mask_reaches_box(patch_box, mask, other)
+                           for patch_box, _, mask, _ in patches for other in neighbors):
+            warnings.append(collision)
+            continue
         if neural_count > before_repairs:
             warnings.append(f"{label}: se reconstruyó el fondo con MI-GAN. Revisa el resultado.")
         if not glyphs:
@@ -1587,18 +2029,44 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warnings.append(f"{label}: se colocó la traducción sobre la imagen original sin borrar contenido.")
         for patch_box, patch, mask, _ in patches:
             output.paste(patch, patch_box[:2], mask)
+        if background_only:
+            painted.append(footprint)
+            continue
 
-        dark_text = float(np.median(tones)) >= 124
-        ink, contrast_ink = ("black", "white") if dark_text else ("white", "black")
-        style = dict(font=font, fill=ink, align="center", spacing=spacing,
-                     stroke_width=stroke, stroke_fill=contrast_ink if region.get("outline") else ink)
-        if slant:
-            x0, y0, x1, y1 = footprint
-            overlay = _lettering(text, font, spacing, stroke, (x1 - x0, y1 - y0), (position[0] - x0, position[1] - y0),
-                                slant, mode="RGBA", fill=ink, stroke_fill=style["stroke_fill"])
-            output.paste(overlay, (x0, y0), overlay)
+        tone = float(np.median(tones))
+        if effect is not None:
+            effect.paint(output, tone)
         else:
-            ImageDraw.Draw(output).multiline_text(position, text, **style)
+            text, font, spacing, stroke, position, _, slant = layout
+            dark_text = tone >= 124
+            ink, contrast_ink = ("black", "white") if dark_text else ("white", "black")
+            style = dict(font=font, fill=ink, align="center", spacing=spacing,
+                         stroke_width=stroke, stroke_fill=contrast_ink if region.get("outline") else ink)
+            if slant:
+                x0, y0, x1, y1 = footprint
+                overlay = _lettering(text, font, spacing, stroke, (x1 - x0, y1 - y0), (position[0] - x0, position[1] - y0),
+                                    slant, mode="RGBA", fill=ink, stroke_fill=style["stroke_fill"])
+                output.paste(overlay, (x0, y0), overlay)
+            else:
+                ImageDraw.Draw(output).multiline_text(position, text, **style)
+        if trace is not None:
+            mask_boxes = []
+            mask_polygons = []
+            for patch_box, _, mask, _ in patches:
+                local = mask.getbbox()
+                if local is None:
+                    continue
+                left, top = patch_box[:2]
+                mask_boxes.append((left + local[0], top + local[1], left + local[2], top + local[3]))
+                contours, _ = cv2.findContours(np.asarray(mask.convert("L")), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:24]:
+                    outline = cv2.approxPolyDP(contour, 1.7, True)
+                    if len(outline) < 3:
+                        continue
+                    mask_polygons.append((outline[:, 0] + (left, top)).tolist())
+            trace["render"].append({"region_id": label, "mask_box": list(_union(mask_boxes)) if mask_boxes else [],
+                                    "mask_polygons": mask_polygons, "text_box": list(footprint),
+                                    "neural_repair": neural_count > before_repairs})
         painted.append(footprint)
     return output, warnings
 

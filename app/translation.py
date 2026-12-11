@@ -21,6 +21,9 @@ import time
 from typing import Mapping, Self, Sequence
 import unicodedata
 
+from .japanese import Reference, references, scoped_glossary as japanese_glossary_terms
+from .model_prompts import PLAMO_STOP, hy_mt_official, pfml3_code, pfml3_prompt
+
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL = ROOT / "models" / "Hy-MT3-1.8B-Q4_K_M.gguf"
@@ -33,19 +36,6 @@ ENGLISH_ABBREVIATION = re.compile(
     re.IGNORECASE,
 )
 ENGLISH_NUMBER_LABEL = re.compile(r"\bno\.\Z", re.IGNORECASE)
-JAPANESE_PERSON_AFTER = (
-    r"(?:\s*[はがも]?\s*(?:い(?:る|た|ない|て)|居(?:る|た|ない)|来(?:た|て|る)|一人|ひとり|最近|"
-    r"ああ見えて|初めて(?:会話|話)|お待たせ|(?:君|お前|あなた)に(?:構|かま)|やってみ|オタク君)|"
-    r"\s*[にへ]\s*(?:告白|気持ちを伝え|好きだ(?:って|と)|話しか[けか]|声をかけ|会[いうえ]|聞[いくか]|とって|響[くき]|負け)|"
-    r"\s*(?:と(?:話[しす]|会[いうえ]|釣り合|お前|君|あなた|僕|私)|の(?:こと|事|気持ち|家|部屋|声|隣)|って誰))"
-)
-JAPANESE_CONFIRMED_VISUAL_REFERENCE = re.compile(r"\s*を\s*[見み]て(?:[分わ]か|気[付づ])")
-JAPANESE_LITERAL_CONTEXT = re.compile(r"(?:照明|ランプ|電灯|光源|波長|屈折|反射|トンネル|ライト|日差し|太陽|月明かり)")
-JAPANESE_AMBIGUOUS_RECIPIENT = re.compile(
-    r"(?<![\u3400-\u9fff々])(?P<name>[光葵恵明望響桜翼空蘭優凛蓮])"
-    r"(?:\s*[（(][^\n()（）]{1,28}[）)])?"
-    rf"(?=(?:さん|くん|ちゃん|さま|様)|{JAPANESE_PERSON_AFTER})"
-)
 JAPANESE_NAME_MARKERS = (("Mina", "ミナ"), ("Nora", "ノラ"), ("Rina", "リナ"), ("Mika", "ミカ"),
                          ("Nina", "ニナ"), ("Luna", "ルナ"), ("Ryo", "リョウ"), ("Ren", "レン"))
 JAPANESE_NONROMANTIC_CONFESSION = re.compile(r"罪|真実|事実|自白|犯罪|殺|盗|犯人|秘密|謝罪|不正")
@@ -55,17 +45,6 @@ SPANISH_UNVERIFIED_TITLE = re.compile(
     r"\b(?:(?P<article>(?i:el|la|al|del))\s+)?(?i:señorita|señora|señor|srta\.|sra\.|sr\.)\s+"
     r"(?P<name>[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ’'-]+)"
 )
-HEPBURN_KANA = {
-    kana: latin
-    for characters, romanization in (
-        ("あいうえお", "a i u e o"), ("かきくけこ", "ka ki ku ke ko"), ("さしすせそ", "sa shi su se so"),
-        ("たちつてと", "ta chi tsu te to"), ("なにぬねの", "na ni nu ne no"), ("はひふへほ", "ha hi fu he ho"),
-        ("まみむめも", "ma mi mu me mo"), ("やゆよ", "ya yu yo"), ("らりるれろ", "ra ri ru re ro"),
-        ("わをん", "wa o n"), ("がぎぐげご", "ga gi gu ge go"), ("ざじずぜぞ", "za ji zu ze zo"),
-        ("だぢづでど", "da ji zu de do"), ("ばびぶべぼ", "ba bi bu be bo"), ("ぱぴぷぺぽ", "pa pi pu pe po"),
-    )
-    for kana, latin in zip(characters, romanization.split())
-}
 LANGUAGES = {
     "de": "German",
     "en": "English",
@@ -177,33 +156,9 @@ class _JapaneseName:
     mentions: int
     gender: str = ""
     address: str = ""
-
-
-def _romanize_kana(kana: str) -> str | None:
-    symbols = [chr(ord(char) - 0x60) if "ァ" <= char <= "ヶ" else char for char in unicodedata.normalize("NFKC", kana)]
-    syllables = [HEPBURN_KANA.get(char) for char in symbols]
-    if not syllables or any(syllable is None for syllable in syllables):
-        return None
-    for position, symbol in enumerate(symbols[:-1]):
-        if symbol == "ん" and syllables[position + 1].startswith(("a", "e", "i", "o", "u", "y")):
-            syllables[position] = "n'"
-    return "".join(syllables).capitalize()
-
-
-def _written_reading(name: str, lines: Sequence[str]) -> tuple[str, str] | None:
-    pattern = re.compile(rf"(?<![\u3400-\u9fff々]){re.escape(name)}\s*[（(]([^\n()（）]{{1,28}})[）)]")
-    evidenced = {}
-    for line in lines:
-        # Prior model translations follow the arrow and are not source evidence.
-        for match in pattern.finditer(line.partition("→")[0]):
-            value = match.group(1).strip()
-            romanized = _romanize_kana(value)
-            latin = re.fullmatch(r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ’'-]*(?: [A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ’'-]*)?", value)
-            if romanized or latin:
-                evidenced[romanized or value] = match.group(0)
-    if len(evidenced) == 1:
-        return next(iter(evidenced.items()))
-    return None
+    alias: str = ""
+    identity_id: str = ""
+    appearances: tuple[Reference, ...] = ()
 
 
 def _protect_japanese_names(
@@ -212,30 +167,7 @@ def _protect_japanese_names(
 ) -> tuple[str, tuple[_JapaneseName, ...]]:
     if _language_name(source) != "Japanese" or _language_name(target) != "Spanish":
         return text, ()
-    aliases = {alias: record for record in characters for alias in record['aliases']}
-    matches = []
-    if aliases:
-        terms = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
-        # Japanese particles are Unicode word characters; restrict only the left boundary of native names.
-        pattern = re.compile(rf"(?<![A-Za-z0-9_\u3400-\u9fff々])(?P<alias>{terms})(?P<title>さん|くん|ちゃん|さま|様|君)?")
-        for match in pattern.finditer(text):
-            alias, title = match.group('alias', 'title')
-            rest = text[match.end():]
-            if not title and re.search(r'[A-Za-z0-9_]\Z', alias) and re.match(r'[A-Za-z0-9_]', rest):
-                continue
-            if not title:
-                has_person_predicate = re.match(JAPANESE_PERSON_AFTER, rest)
-                if not has_person_predicate and re.match(r"[\u3400-\u9fff々]", rest):
-                    continue
-                if len(alias) == 1 and not has_person_predicate:
-                    has_literal_cue = JAPANESE_LITERAL_CONTEXT.search(text[max(0, match.start()-18):match.end()+18])
-                    if has_literal_cue or not JAPANESE_CONFIRMED_VISUAL_REFERENCE.match(rest):
-                        continue
-            matches.append((match.start(), match.end(), match.group(), alias, aliases[alias], title or ''))
-    for match in JAPANESE_AMBIGUOUS_RECIPIENT.finditer(text):
-        if not any(begin < match.end() and end > match.start() for begin, end, *_ in matches):
-            matches.append((match.start(), match.end(), match.group('name'), match.group('name'), None, ''))
-    matches.sort()
+    matches = references(text, context, glossary, characters)
     if not matches:
         return text, ()
     nearby = context.splitlines() if isinstance(context, str) else list(context or ())
@@ -244,44 +176,50 @@ def _protect_japanese_names(
         marker for marker, kana in JAPANESE_NAME_MARKERS
         if not re.search(rf"(?<![a-z]){marker.casefold()}(?![a-z])", joined) and kana not in joined
     )
-    names, pieces, position = {}, [], 0
-    for begin, end, written, alias, record, honorific in matches:
-        if written not in names:
-            marker = next(available, None)
-            if marker is None:
-                raise TranslationError("Se necesitan más referencias para distinguir los nombres japoneses del diálogo.")
-            gender, address = "", ""
-            confirmed = (glossary or {}).get(alias, "").strip()
-            source_reading = _written_reading(alias, [text])
-            context_reading = _written_reading(alias, nearby)
-            if record:
-                display = record['name']
-                gender = record.get('gender', '')
-                address = record.get('address', '') if honorific in ('さん', 'さま', '様') else ''
-                kind, evidence = "character", f"{written} → {' '.join(filter(None, (address, display)))}"
-            elif confirmed:
-                display, kind, evidence = confirmed, "glossary", f"{alias} → {confirmed}"
-            elif source_reading:
-                (display, evidence), kind = source_reading, "source_reading"
-            elif context_reading:
-                (display, evidence), kind = context_reading, "context_reading"
-            else:
-                display, kind, evidence = alias, "unresolved", alias
-            mentions = sum(other[2] == written for other in matches)
-            names[written] = _JapaneseName(written, marker, display, kind, evidence, mentions, gender, address)
-        pieces.extend((text[position:begin], names[written].marker))
-        position = end
+    groups: dict[tuple, list[Reference]] = {}
+    for ref in matches:
+        key = (ref.alias, ref.display, ref.kind, ref.address, ref.identity_id)
+        groups.setdefault(key, []).append(ref)
+    by_start = {}
+    names = []
+    for group in groups.values():
+        marker = next(available, None)
+        if marker is None:
+            raise TranslationError("Se necesitan más referencias para distinguir los nombres japoneses del diálogo.")
+        first = group[0]
+        names.append(_JapaneseName(first.written, marker, first.display, first.kind, first.evidence, len(group),
+                                   first.gender, first.address, first.alias, first.identity_id, tuple(group)))
+        by_start.update((ref.start, marker) for ref in group)
+    pieces, position = [], 0
+    for ref in matches:
+        pieces.extend((text[position:ref.start], by_start[ref.start]))
+        position = ref.end
     pieces.append(text[position:])
-    return ''.join(pieces), tuple(names.values())
+    return ''.join(pieces), tuple(names)
 
 
-def _name_evidence(names: tuple[_JapaneseName, ...]) -> tuple[list[dict[str, str]], list[str]]:
-    items = [{"source": name.source, "display": ' '.join(filter(None, (name.address, name.display))),
-              "kind": name.kind, "evidence": name.evidence} for name in names]
-    warnings = [f"Confirma la lectura de «{name.source}» en el glosario. Se conservó su escritura japonesa."
-                for name in names if name.kind == "unresolved"]
+def _name_evidence(names: tuple[_JapaneseName, ...]) -> tuple[list[dict], list[str]]:
+    items, warnings = [], []
+    for name in names:
+        item = {"source": name.source, "display": ' '.join(filter(None, (name.address, name.display))),
+                "kind": name.kind, "evidence": name.evidence}
+        # Preserve the older shape for explicitly supplied glossary terms.
+        if name.kind != "glossary":
+            item["alias"] = name.alias
+            item["appearances"] = [
+                {"start": ref.start, "end": ref.end, "written": ref.written, "honorific": ref.title,
+                 "reason": ref.reason, "evidence": ref.evidence}
+                for ref in name.appearances
+            ]
+            if name.identity_id:
+                item["identity_id"] = name.identity_id
+            readings = list(dict.fromkeys(candidate for ref in name.appearances for candidate in ref.candidate_readings))
+            if readings:
+                item["candidate_readings"] = readings
+        if name.kind == "unresolved":
+            warnings.append(f"Confirma la lectura de «{name.alias}» en Personajes o en el glosario. Se conservó su escritura japonesa.")
+        items.append(item)
     return items, warnings
-
 
 def _restore_japanese_names(translation: str, names: tuple[_JapaneseName, ...]) -> str:
     if not names:
@@ -340,9 +278,15 @@ def _finish_japanese_recipients(
         marker = re.escape(entry.marker)
         title = ('el ' if entry.address == 'señor' else 'la ') + entry.address if entry.address else ''
         recipient = f'{title} {entry.display}'.strip()
-        if re.fullmatch(rf"{marker}[。！？!?…]*", compact):
+        if alone := re.fullmatch(rf"{marker}(?P<marks>[。！？!?…]*)", compact):
             standalone = ' '.join(filter(None, (entry.address, entry.display)))
-            return standalone[0].upper() + standalone[1:]
+            standalone = standalone[0].upper() + standalone[1:]
+            marks = alone['marks']
+            if any(mark in marks for mark in '？?'):
+                return f'¿{standalone}?'
+            if any(mark in marks for mark in '！!'):
+                return f'¡{standalone}!'
+            return standalone + ('…' if '…' in marks else '.' if '。' in marks else '')
         if re.fullmatch(rf"{marker}(?:は|が)?いるでしょ[?？。]*", compact):
             return f"{recipient[0].upper() + recipient[1:]} está ahí, ¿verdad?"
         if re.fullmatch(rf"{marker}に話しかけ(?:んな|るな)よ?[。！？!?…]*", compact):
@@ -517,7 +461,8 @@ class _LlamaServer:
         self._key = ""
         self._alias = ""
         self.last_metrics: dict = {}
-        self.last_name_evidence: list[dict[str, str]] = []
+        self.last_name_evidence: list[dict] = []
+        self.last_raw_translation = ""
         self.last_warnings: list[str] = []
         self._flags = 0
         if os.name == "nt":
@@ -706,6 +651,55 @@ class _LlamaServer:
 class Translator(_LlamaServer):
     """Translate contextual dialogue with a model optimized for translation."""
 
+    def __init__(self, settings: Mapping | None = None):
+        super().__init__(settings)
+        options = settings or {}
+        self.translation_format = options.get("translation_format") or (
+            "pfml3" if "plamo" in self.model_path.name.casefold() else "mika"
+        )
+        if self.translation_format not in {"mika", "pfml3", "hy-mt3-official"}:
+            raise TranslationError("El formato de traducción para el modelo no es válido.")
+        self.linguistic_analysis = bool(options.get("linguistic_analysis", True))
+
+    @staticmethod
+    def _terminology(text: str, glossary: Mapping[str, str] | None) -> list[tuple[str, str]]:
+        folded = text.casefold()
+        return [(term, translation) for term, translation in (glossary or {}).items()
+                if term and term.casefold() in folded and translation.strip()][:12]
+
+    def _pfml3(self, text: str, source: str, target: str, context: Sequence[str] | str | None,
+               glossary: Mapping[str, str] | None, names: tuple[_JapaneseName, ...]) -> tuple[dict, int]:
+        lines = context.splitlines() if isinstance(context, str) else context or ()
+        background, history = [], []
+        for line in lines:
+            before, _, after = line.partition("→")
+            before, after = before.strip(), after.strip()
+            if before and after:
+                history.append((before[:320], after[:320]))
+            elif before:
+                background.append(before[:320])
+        source_code, target_code = pfml3_code(source), pfml3_code(target)
+        if not target_code:
+            raise TranslationError("PLaMo requiere un código de idioma de destino válido.")
+        background, history = background[:12], history[-8:]
+        terms = self._terminology(text, glossary)
+        markers = [(name.marker, name.marker) for name in names]
+        while True:
+            prompt = pfml3_prompt(text, source_code, target_code, background, [*markers, *terms], history)
+            tokens = self._request("/tokenize", {"content": prompt, "add_special": True, "parse_special": True}).get("tokens")
+            if not isinstance(tokens, list):
+                raise TranslationError("El motor no pudo contar los tokens del diálogo.")
+            if len(tokens) + self.max_output_tokens + 16 <= self.context_tokens:
+                return {"prompt": prompt, "stop": list(PLAMO_STOP), "temperature": 0}, len(tokens)
+            if history:
+                history.pop(0)
+            elif background:
+                background.pop()
+            elif terms:
+                terms.pop()
+            else:
+                raise TranslationError("El diálogo supera el contexto del modelo. Divide la región o amplía el contexto.")
+
     def _messages(
         self, text: str, source: str, target: str, context: Sequence[str] | str | None,
         glossary: Mapping[str, str] | None, names: tuple[_JapaneseName, ...] = (),
@@ -714,14 +708,14 @@ class Translator(_LlamaServer):
             context = context.splitlines()
         background = "\n".join(line.strip() for line in context or () if line.strip())
         background = background[: self.context_tokens * 3]
-        folded_text = text.casefold()
-        terminology = [
-            (term, translation) for term, translation in (glossary or {}).items()
-            if term and term.casefold() in folded_text and translation.strip()
-        ][:12]
-        terminology.extend((name.marker, name.marker) for name in names)
+        terminology = self._terminology(text, glossary)
+        markers = [(name.marker, name.marker) for name in names]
         while True:
-            content = _prompt(text, source, target, background, terminology, names)
+            terms = [*markers, *terminology]
+            if self.translation_format == "hy-mt3-official":
+                content = hy_mt_official(text, _language_name(target), background, terms)
+            else:
+                content = _prompt(text, source, target, background, terms, names)
             messages = [{"role": "user", "content": content}]
             token_count = self._prompt_token_count(messages)
             if token_count + self.max_output_tokens + 16 <= self.context_tokens:
@@ -739,28 +733,38 @@ class Translator(_LlamaServer):
     ) -> str:
         self.last_metrics = {}
         self.last_name_evidence, self.last_warnings = [], []
+        self.last_raw_translation = ""
         text = text.strip()
         if not text:
             return ""
         if self.pid is None:
             raise TranslationError("Inicia el motor local antes de traducir.")
         original = text
-        text, names = _protect_japanese_names(text, source, target, context, glossary, characters)
+        names = ()
+        if self.linguistic_analysis:
+            if glossary and _language_name(source) == "Japanese" and _language_name(target) == "Spanish":
+                glossary = japanese_glossary_terms(text, glossary, context, characters)
+            text, names = _protect_japanese_names(text, source, target, context, glossary, characters)
         self.last_name_evidence, self.last_warnings = _name_evidence(names)
-        messages, prompt_tokens = self._messages(_make_wanted_actor_explicit(text, names), source, target, context, glossary, names)
+        source_text = _make_wanted_actor_explicit(text, names)
+        if self.translation_format == "pfml3":
+            endpoint = "/v1/completions"
+            model_fields, prompt_tokens = self._pfml3(source_text, source, target, context, glossary, names)
+        else:
+            endpoint = "/v1/chat/completions"
+            messages, prompt_tokens = self._messages(source_text, source, target, context, glossary, names)
+            temperature = 0.7 if self.translation_format == "hy-mt3-official" else 0.25
+            model_fields = {"messages": messages, "temperature": temperature,
+                            "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05}
         started = time.monotonic()
         response = self._request(
-            "/v1/chat/completions",
-            {
-                "model": self._alias, "messages": messages, "max_tokens": self.max_output_tokens,
-                "temperature": 0.25, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05,
-                "seed": 42, "stream": False,
-            },
+            endpoint,
+            {"model": self._alias, "max_tokens": self.max_output_tokens, "seed": 42, "stream": False, **model_fields},
             timeout=self.translation_timeout,
         )
         try:
             choice = response["choices"][0]
-            result = choice["message"]["content"]
+            result = choice["text"] if self.translation_format == "pfml3" else choice["message"]["content"]
             finished = choice["finish_reason"] == "stop"
         except (KeyError, IndexError, TypeError):
             raise TranslationError("El motor local no devolvió una traducción válida.") from None
@@ -772,6 +776,7 @@ class Translator(_LlamaServer):
             "completion_tokens": response.get("usage", {}).get("completion_tokens"),
         }
         translated = result.strip()
+        self.last_raw_translation = translated
         if _language_name(source) == 'Japanese' and _language_name(target) == 'Spanish':
             translated = _neutralize_unverified_titles(original, translated)
         return _finish_japanese_recipients(translated, text, names, context)
@@ -956,7 +961,8 @@ class LightTranslator:
         self.threads = max(1, min(2, int(options.get("threads") or 2)))
         self.memory_floor = max(0, int(options.get("light_memory_floor_mib", LIGHT_MEMORY_FLOOR_MIB)))
         self.last_metrics: dict = {}
-        self.last_name_evidence: list[dict[str, str]] = []
+        self.last_name_evidence: list[dict] = []
+        self.last_raw_translation = ""
         self.last_warnings: list[str] = []
         self._active = False
         self._engine = self._source_tokens = self._target_tokens = None
@@ -1066,7 +1072,8 @@ class LightTranslator:
     ) -> str:
         self.last_metrics = {}
         self.last_name_evidence, self.last_warnings = [], []
-        text = " ".join(text.split())
+        self.last_raw_translation = ""
+        text = text.strip()
         if not text:
             return ""
         if not self._active:
@@ -1074,8 +1081,10 @@ class LightTranslator:
         pair = self._pair(source, target)
         if pair is None or not self.supports(source, target):
             raise TranslationError("La traducción ligera requiere un modelo instalado de japonés o inglés a español.")
+        if glossary and pair == "ja-es":
+            glossary = japanese_glossary_terms(text, glossary, context, characters)
         for term, replacement in (glossary or {}).items():
-            if text.casefold() == term.casefold() and replacement.strip():
+            if " ".join(text.split()).casefold() == term.casefold() and replacement.strip():
                 return replacement.strip()
         original = text
         text, names = _protect_japanese_names(text, source, target, context, glossary, characters)
@@ -1084,7 +1093,7 @@ class LightTranslator:
         if names:
             text = _marian_japanese_imperatives(_make_wanted_actor_explicit(text, names), names)
         self._load(pair)
-        sentences = self._sentences(text, pair)
+        sentences = self._sentences(" ".join(text.split()), pair)
         source_tokens = [self._source_tokens.encode(sentence, out_type=str) for sentence in sentences]
         if any(not tokens for tokens in source_tokens):
             raise TranslationError("El motor ligero no pudo leer una de las frases del diálogo.")
@@ -1120,6 +1129,7 @@ class LightTranslator:
             "completion_tokens": completion_tokens,
         }
         output = ' '.join(translations)
+        self.last_raw_translation = output
         if pair == 'ja-es':
             output = _neutralize_unverified_titles(original, output)
         return _finish_japanese_recipients(output, guarded_source, names, context)

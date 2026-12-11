@@ -22,6 +22,8 @@ El motor ligero conserva el glosario de coincidencias exactas. Su traducción es
 - [Instalación, diagnóstico, reparación, procedencia y licencias](docs/INSTALACION.md)
 - [Arquitectura, datos, procesos y mantenimiento](docs/ARQUITECTURA.md)
 - [Pruebas reproducibles, mediciones y criterios de aceptación](docs/PRUEBAS.md)
+- [Actualización de japonés y validación](docs/ACTUALIZACION_JAPONESA.md)
+- [Efectos sonoros y texto artístico](docs/EFECTOS_SONOROS.md)
 - [Versiones y recuperación](docs/VERSIONES.md)
 - [Revisión de la propuesta de actualización integral](docs/REVISION_ACTUALIZACION.md)
 - [Avance y trabajo pendiente](PROGRESO.md)

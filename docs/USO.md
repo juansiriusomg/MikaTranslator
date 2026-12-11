@@ -67,6 +67,8 @@ Para un texto sobre una ilustración, **Reconstruir fondo complejo (MI-GAN)** so
 
 En **Ajustes → Personajes…** puedes vincular varias grafías japonesas con el mismo nombre. El género y el tratamiento son campos independientes. Si se confirma el género pero se deja el tratamiento vacío, Mika usa el nombre sin título. Las fichas pertenecen a la obra seleccionada. Se conservan al reiniciar esa obra y al importar la misma fuente y el mismo rango desde el archivo.
 
+En **Formas de salida** puedes conservar las formas usadas en cada diálogo. Por ejemplo, una identidad con grafías `光, 黒田` puede tener las reglas `光=Hikaru, 黒田=Kuroda`. El campo **Lecturas** admite pares como `光=ひかる`. **Ver apariciones** muestra la página y la evidencia disponible. En una región puedes confirmar **Habla** o **Destinatario** para que el traductor use esa referencia. Al corregir una ficha, Mika vuelve a poner en espera las regiones automáticas que pueden referirse al personaje. Tus traducciones manuales conservan prioridad.
+
 Cuando Mika identifica un nombre japonés con lectura dudosa, conserva sus caracteres y lo marca para revisión. Puede usar una lectura escrita en el original o una equivalencia confirmada. En los nombres sin ficha, el sufijo `さん` se trata como forma de cortesía neutra cuando puede identificarse sin confundirlo con un parentesco o cargo.
 
 1. Abre una página en **Edición** y selecciona una región en la lista o en la vista **Regiones OCR**.
@@ -76,6 +78,10 @@ Cuando Mika identifica un nombre japonés con lectura dudosa, conserva sus carac
 5. Pulsa **Guardar**. Mika guarda la edición y actualiza la composición cuando la página se procesa. Si quieres conservar el contenido visible del original en un área, marca **Conservar la región original** y guarda.
 
 **Añadir** crea un recuadro editable para texto omitido. Desmarca **Conservar la región original** si quieres incorporar su traducción. **Quitar** retira el recuadro del proyecto y **Deshacer** o **Rehacer** recorre el historial de la página. Si una página cambia al mismo tiempo que la editas, vuelve a revisar el contenido antes de guardar.
+
+El visor **Detecciones** identifica en cian la primera pasada y en naranja las propuestas complementarias. Al apuntar a un polígono puedes ver el texto, el estado y el motivo de descarte cuando está disponible. **Máscaras y rotulación** muestra los contornos de limpieza y el área de las letras. **Fondo reconstruido** permite ver la limpieza antes de colocar la traducción. **Auditoría de página** muestra las zonas que podrían conservar tinta original o contener texto omitido. Para ajustar la limpieza, cambia **Ajuste de máscara** en **Edición**. [Efectos sonoros y texto artístico](EFECTOS_SONOROS.md)
+
+**Ajustes → Modelo japonés–español** aplica un GGUF solo a ese par de idiomas. Los demás idiomas usan el modelo general. Con **Equivalencias de efectos…** puedes confirmar una variante para esta obra y elegir su estilo de adaptación desde **Efectos sonoros**.
 
 Usa **Retraducir** para volver a traducir la región seleccionada o **Alternativa** para solicitar otra propuesta con un modelo GGUF. Guarda primero cualquier cambio de OCR. Estas acciones permiten sustituir una traducción manual en la región seleccionada. **Retraducir página** vuelve a procesar las traducciones automáticas de la página y conserva las correcciones manuales.
 

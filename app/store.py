@@ -12,6 +12,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .characters import alias_profiles, cast_records
 from .narrative import excerpts, observations
 
 
@@ -108,6 +109,10 @@ CREATE TABLE IF NOT EXISTS archived_projects(
 CREATE INDEX IF NOT EXISTS archived_source ON archived_projects(fingerprint, archived DESC);
 PRAGMA user_version=8;
 """
+DIAGNOSTIC_SCHEMA = """
+ALTER TABLE pages ADD COLUMN diagnostics TEXT NOT NULL DEFAULT '{}';
+PRAGMA user_version=9;
+"""
 ARCHIVE_TABLES = ('pages', 'corrections', 'glossary', 'narrative_notes', 'events')
 
 
@@ -145,11 +150,11 @@ def apply_region_changes(before, submitted, current):
     baseline = {region['id']: region for region in before}
     changed = {region['id']: region for region in submitted}
     latest = {region['id']: region for region in current}
-    merged = []
+    merged = {}
     for original in current:
         identifier = original['id']
         if identifier not in baseline:
-            merged.append(original)
+            merged[identifier] = original
         elif identifier in changed:
             old, new = baseline[identifier], changed[identifier]
             item = copy.deepcopy(original)
@@ -158,9 +163,12 @@ def apply_region_changes(before, submitted, current):
             for key, value in new.items():
                 if key not in old or old[key] != value:
                     item[key] = value
-            merged.append(item)
-    merged.extend(region for region in submitted if region['id'] not in latest and region['id'] not in baseline)
-    return merged
+            merged[identifier] = item
+    for region in submitted:
+        if region['id'] not in latest and region['id'] not in baseline:
+            merged[region['id']] = region
+    order = dict.fromkeys(region['id'] for region in (*submitted, *current))
+    return [merged[identifier] for identifier in order if identifier in merged]
 
 
 class Store:
@@ -174,7 +182,7 @@ class Store:
         with self.connect(write=True) as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
             migrations = (SCHEMA, MEMORY_SCHEMA, SEARCH_SCHEMA, SEARCH_REFS_SCHEMA, OBSERVATIONS_SCHEMA,
-                          CHAPTER_SCHEMA, APPROVAL_SCHEMA, ARCHIVE_SCHEMA)
+                          CHAPTER_SCHEMA, APPROVAL_SCHEMA, ARCHIVE_SCHEMA, DIAGNOSTIC_SCHEMA)
             if version > len(migrations):
                 raise RuntimeError('Base de datos de una versión posterior')
             for migration in migrations[version:]:
@@ -375,7 +383,72 @@ class Store:
     def options(self, identifier, changes):
         with self.connect(write=True) as db:
             row = db.execute('SELECT options FROM projects WHERE id=?', (identifier,)).fetchone()
-            db.execute('UPDATE projects SET options=? WHERE id=?', (encode(json.loads(row[0]) | changes), identifier))
+            previous = json.loads(row[0])
+            db.execute('UPDATE projects SET options=? WHERE id=?', (encode(previous | changes), identifier))
+            defaults = {'sfx_preference': 'natural', 'sfx_overrides': {}}
+            if any(key in changes and changes[key] != previous.get(key, default) for key, default in defaults.items()):
+                return self._refresh_regions(db, identifier, lambda region: region.get('kind') == 'sfx'
+                                             or bool(region.get('sfx_review')))
+            return 0, 0
+
+    def confirm_cast(self, identifier, records):
+        from .japanese import plausible_reference
+
+        records = cast_records(records)
+        with self.connect(write=True) as db:
+            row = db.execute('SELECT options FROM projects WHERE id=?', (identifier,)).fetchone()
+            if row is None:
+                raise ValueError('Obra desconocida.')
+            options = json.loads(row['options'])
+            old_records = options.get('characters', [])
+            previous = alias_profiles(old_records)
+            current = alias_profiles(records)
+            changed = {alias for alias in previous.keys() | current.keys() if previous.get(alias) != current.get(alias)}
+            old_ids = {record['id']: record for record in old_records if record.get('id')}
+            current_ids = {record['id']: record for record in records}
+            changed_ids = {key for key in old_ids.keys() | current_ids.keys() if old_ids.get(key) != current_ids.get(key)}
+            db.execute('UPDATE projects SET options=? WHERE id=?', (encode(options | {'characters': records}), identifier))
+            if not (changed or changed_ids):
+                return 0, 0
+
+            def refers_to_changed_character(region):
+                if region.get('language') not in ('ja', 'unknown', 'auto', None):
+                    return False
+                original = region.get('original', '')
+                known = {item.get('alias', item.get('source')) for item in region.get('name_evidence', ())}
+                roles = {region.get('speaker_id'), region.get('recipient_id')}
+                return bool(roles & changed_ids or known & changed or any(plausible_reference(original, alias) for alias in changed))
+
+            return self._refresh_regions(db, identifier, refers_to_changed_character)
+
+    def _refresh_regions(self, db, identifier, predicate, *, before=None):
+        pages_changed = regions_changed = 0
+        for page in db.execute("""SELECT number,regions,phase FROM pages
+                WHERE project_id=? AND regions<>'[]' AND (? IS NULL OR number<?)""",
+                               (identifier, before, before)).fetchall():
+            regions = json.loads(page['regions'])
+            requested = [region for region in regions if not any(region.get(key) for key in
+                         ('manual_translation', 'skip', 'refresh_translation'))
+                         and (region.get('translated_from') or page['phase'] == 'translating') and predicate(region)]
+            if requested:
+                for region in requested:
+                    region['refresh_translation'] = True
+                db.execute("""UPDATE pages SET regions=?,phase='ocr',revision=revision+1,approved=NULL
+                              WHERE project_id=? AND number=?""", (encode(regions), identifier, page['number']))
+                self.index_regions(db, identifier, page['number'], regions)
+                pages_changed += 1
+                regions_changed += len(requested)
+        if pages_changed:
+            db.execute("UPDATE projects SET status='ready' WHERE id=? AND status IN ('done','review')", (identifier,))
+        return pages_changed, regions_changed
+
+    def name_appearances(self, identifier):
+        with self.connect() as db:
+            rows = db.execute("""SELECT number,item.value AS evidence
+                FROM pages JOIN json_each(regions) AS region
+                JOIN json_each(region.value, '$.name_evidence') AS item
+                WHERE project_id=? ORDER BY number,region.key,item.key""", (identifier,))
+            return [json.loads(row['evidence']) | {'page': row['number']} for row in rows]
 
     def status(self, identifier, status, allowed=None, message='', seconds=0):
         with self.connect(write=True) as db:
@@ -433,21 +506,58 @@ class Store:
             result = dict(row)
             result['regions'] = json.loads(result['regions'])
             result['warnings'] = json.loads(result['warnings'])
+            result['diagnostics'] = json.loads(result['diagnostics'])
             return result
 
     def checkpoint(self, identifier, number, expected_revision, changes):
-        fields = {'phase', 'regions', 'warnings', 'translated_image', 'elapsed'}
+        fields = {'phase', 'regions', 'warnings', 'translated_image', 'elapsed', 'diagnostics'}
         if not changes or not set(changes) <= fields:
             raise ValueError('Punto de control inválido')
-        values = [encode(v) if k in ('regions', 'warnings') else v for k, v in changes.items()]
+        values = [encode(v) if k in ('regions', 'warnings', 'diagnostics') else v for k, v in changes.items()]
         setters = ','.join(f'{key}=?' for key in changes)
         with self.connect(write=True) as db:
             updated = db.execute(f'UPDATE pages SET {setters} WHERE project_id=? AND number=? AND revision=?',
                                  (*values, identifier, number, expected_revision)).rowcount == 1
             if updated and changes.get('phase') in ('done', 'review'):
                 raw = db.execute('SELECT regions FROM pages WHERE project_id=? AND number=?', (identifier, number)).fetchone()[0]
-                self.index_regions(db, identifier, number, json.loads(raw))
+                regions = json.loads(raw)
+                self.index_regions(db, identifier, number, regions)
+                self._revisit_written_readings(db, identifier, number, regions)
             return updated
+
+    def _revisit_written_readings(self, db, identifier, number, regions):
+        hints = {item['value']: item for item in observations(regions) if item['kind'] == 'lectura escrita'}
+        if not hints:
+            return
+        # Only revisit earlier uncertain appearances with an explicit, non-conflicting reading.
+        readings = db.execute("""SELECT item.value FROM page_memory JOIN json_each(observations) AS item
+            WHERE project=? AND json_extract(item.value, '$.kind')='lectura escrita'""", (identifier,))
+        for row in readings:
+            previous = json.loads(row[0])
+            alias = previous['value']
+            if alias in hints and hints[alias]['reading'] != previous['reading']:
+                hints.pop(alias)
+        if not hints:
+            return
+
+        def matches_new_reading(region):
+            seen = region.get('reading_revisions', {})
+            found = {item['alias']: hints[item['alias']]['reading'] for item in region.get('name_evidence', ())
+                     if item.get('kind') == 'unresolved' and item.get('alias') in hints}
+            changed = {alias: reading for alias, reading in found.items() if seen.get(alias) != reading}
+            if changed:
+                region['reading_revisions'] = seen | changed
+            return bool(changed)
+
+        self._refresh_regions(db, identifier, matches_new_reading, before=number)
+
+    def reading_context(self, identifier, text):
+        with self.connect() as db:
+            rows = db.execute("""SELECT DISTINCT json_extract(item.value, '$.evidence') AS evidence
+                FROM page_memory JOIN json_each(observations) AS item
+                WHERE project=? AND json_extract(item.value, '$.kind')='lectura escrita'
+                  AND instr(?, json_extract(item.value, '$.value'))>0 LIMIT 12""", (identifier, text))
+            return [row['evidence'] for row in rows]
 
     def approve_page(self, identifier, number, revision):
         now = time.time()
@@ -491,13 +601,15 @@ class Store:
                 return False
             new_regions = (apply_region_changes(baseline, regions, json.loads(old['regions']))
                            if baseline is not None else copy.deepcopy(regions))
-            if phase == 'translated' and any(r.get('original') and not (r.get('translation') or r.get('skip')) for r in new_regions):
+            if phase == 'translated' and any(r.get('original') and (r.get('refresh_translation')
+                    or not (r.get('translation') or r.get('skip') or r.get('sfx_hold'))) for r in new_regions):
                 phase = 'ocr'
             if clear_auto:
                 for region in new_regions:
                     if not region.get('manual_translation'):
                         for key in ('translation', 'initial_translation', 'alternative', 'translated_from',
-                                    'translation_engine', 'review', 'reviewer', 'name_evidence'):
+                                    'translation_engine', 'review', 'reviewer', 'name_evidence', 'model_draft',
+                                    'refresh_translation', 'sfx_review', 'sfx_hold', 'sfx_style_guess'):
                             region.pop(key, None)
             new = encode(new_regions)
             db.execute('DELETE FROM corrections WHERE project_id=? AND page=? AND applied=0', (identifier, number))
@@ -523,7 +635,8 @@ class Store:
             if row is None:
                 return False
             regions = row['after_json' if redo else 'before_json']
-            phase = 'translated' if all(r.get('translation') or r.get('skip') for r in json.loads(regions)) else 'ocr'
+            phase = 'translated' if all((r.get('translation') or r.get('skip') or r.get('sfx_hold'))
+                                        and not r.get('refresh_translation') for r in json.loads(regions)) else 'ocr'
             db.execute('UPDATE pages SET regions=?, phase=?, revision=revision+1, approved=NULL WHERE project_id=? AND number=?',
                        (regions, phase, identifier, number))
             db.execute('UPDATE corrections SET applied=? WHERE change_id=?', (int(redo), row['change_id']))
@@ -572,7 +685,7 @@ class Store:
                    (identifier, number))
         db.execute('DELETE FROM dialogue_search_refs WHERE project=? AND page=?', (identifier, number))
         for region in regions:
-            if region.get('original') and region.get('translation') and not region.get('skip'):
+            if region.get('original') and region.get('translation') and not (region.get('skip') or region.get('refresh_translation')):
                 row = db.execute('INSERT INTO dialogue_search(project,page,region,source,translation) VALUES(?,?,?,?,?)',
                                  (identifier, number, region['id'], region['original'], region['translation']))
                 db.execute('INSERT INTO dialogue_search_refs(project,page,region,docid) VALUES(?,?,?,?)',

@@ -13,13 +13,14 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, QPoint, QProcess, QProcessEnvironment, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-                               QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSpinBox, QSplitter,
-                               QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget)
+                               QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox, QSplitter,
+                               QSystemTrayIcon, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from .editor import Editor
 from .narrative import KINDS
 from .resources import Monitor, OwnedJob, terminate_owned_tree, worker_python
+from .sfx import SFX_PREFERENCES
 from .store import ACTIVE, DATA, ROOT, Store
 from .viewer import Viewer
 
@@ -301,7 +302,9 @@ class Studio(QMainWindow):
         self.follow = QCheckBox('Seguir progreso')
         self.preliminary_button = button('Preliminar', self.build_preliminary)
         self.display_mode = combo({'comparison': 'Comparar', 'slider': 'Deslizador', 'original': 'Original',
-                                   'translated': 'Traducción', 'regions': 'Regiones OCR', 'panels': 'Viñetas', 'spread': 'Doble página'})
+                                   'translated': 'Traducción', 'regions': 'Regiones OCR', 'panels': 'Viñetas',
+                                   'detections': 'Detecciones', 'masks': 'Máscaras y rotulación', 'background': 'Fondo reconstruido',
+                                   'audit': 'Auditoría de página', 'spread': 'Doble página'})
         self.display_mode.currentIndexChanged.connect(self.show_page)
         for item in (self.page_prev, self.page_text, self.page_next, self.display_mode):
             navigation.addWidget(item)
@@ -418,7 +421,6 @@ class Studio(QMainWindow):
             self.toast(f'Temporales retirados · {self.store.cleanup_temporaries()}')
 
     def settings_panel(self):
-        from PySide6.QtWidgets import QLineEdit
         panel = QWidget()
         layout = QVBoxLayout(panel)
         form = QFormLayout()
@@ -427,14 +429,22 @@ class Studio(QMainWindow):
         self.target_language = combo({'es': 'Español latinoamericano'} |
                                      {code: f'{label} (experimental)' for code, label in LANGUAGES.items() if code not in ('es', 'auto')})
         self.direction = combo({'rtl': 'Derecha a izquierda', 'ltr': 'Izquierda a derecha'})
+        self.sfx_preference = combo(SFX_PREFERENCES)
         self.backend = combo({'auto': 'Automático', 'cpu': 'GGUF en CPU', 'vulkan': 'GGUF en Vulkan', 'marian': 'OPUS-MT ligero'})
         self.model = QLineEdit()
+        self.ja_model = QLineEdit()
         self.model.setReadOnly(True)
+        self.ja_model.setReadOnly(True)
         self.model.setPlaceholderText('Hy-MT3 1.8B Q4_K_M')
+        self.ja_model.setPlaceholderText('Usar el modelo general')
         pick = QHBoxLayout()
         pick.addWidget(self.model, 1)
         pick.addWidget(button('…', self.choose_model))
         pick.addWidget(button('Restaurar', self.model.clear))
+        pick_ja = QHBoxLayout()
+        pick_ja.addWidget(self.ja_model, 1)
+        pick_ja.addWidget(button('…', lambda: self.choose_model(self.ja_model)))
+        pick_ja.addWidget(button('Restaurar', self.ja_model.clear))
         self.ram_reserve, self.vram_reserve, self.threads, self.context, self.interval = (QSpinBox() for _ in range(5))
         self.context_window = QSpinBox()
         self.context_window.setRange(0, 5)
@@ -447,9 +457,9 @@ class Studio(QMainWindow):
         self.interval.setRange(1, 20)
         self.interval.setSuffix(' s')
         for name, item in (('Origen', self.source_language), ('Destino', self.target_language), ('Lectura', self.direction),
-                           ('Motor', self.backend), ('Modelo GGUF', pick), ('Reserva RAM', self.ram_reserve),
+                           ('Motor', self.backend), ('Modelo GGUF', pick), ('Modelo japonés–español', pick_ja), ('Reserva RAM', self.ram_reserve),
                            ('Reserva VRAM', self.vram_reserve), ('Hilos', self.threads), ('Contexto', self.context),
-                           ('Páginas vecinas', self.context_window), ('Muestreo', self.interval)):
+                           ('Páginas vecinas', self.context_window), ('Efectos sonoros', self.sfx_preference), ('Muestreo', self.interval)):
             form.addRow(name, item)
         layout.addLayout(form)
         self.theme = QCheckBox('Tema claro')
@@ -471,6 +481,7 @@ class Studio(QMainWindow):
         layout.addWidget(button('Modelos instalados…', self.model_dialog))
         layout.addWidget(button('Editar glosario de la obra', self.glossary_dialog))
         layout.addWidget(button('Personajes…', self.cast_dialog))
+        layout.addWidget(button('Equivalencias de efectos…', self.sfx_dialog))
         layout.addWidget(button('Editar memoria narrativa', self.memory_dialog))
         help_text = text_label('Los cambios de motor y perfil se aplican antes de la siguiente traducción. El idioma y la lectura se usan para OCR pendiente.')
         help_text.setWordWrap(True)
@@ -486,10 +497,12 @@ class Studio(QMainWindow):
         for widget, name in ((self.source_language, 'source'), (self.target_language, 'target'),
                              (self.direction, 'direction'), (self.backend, 'backend')):
             set_combo(widget, options[name])
+        set_combo(self.sfx_preference, options.get('sfx_preference', 'natural'))
         for widget, name in ((self.ram_reserve, 'memory_floor_mib'), (self.vram_reserve, 'vram_floor_mib'),
                              (self.threads, 'threads'), (self.context, 'context_tokens'), (self.context_window, 'window')):
             widget.setValue(options.get(name) or 0)
         self.model.setText(options.get('model_path') or '')
+        self.ja_model.setText(options.get('ja_model_path') or '')
         settings = self.store.settings()
         self.notifications.setChecked(settings.get('notifications', True))
         self.secondary_ocr.setChecked(options.get('secondary_ocr', False))
@@ -499,10 +512,10 @@ class Studio(QMainWindow):
         self.theme.setChecked(settings.get('light_theme', False))
         self.interval.setValue(settings.get('metrics_interval', 2000) // 1000)
 
-    def choose_model(self):
+    def choose_model(self, field=None):
         path, _ = QFileDialog.getOpenFileName(self, 'Modelo local GGUF', str(ROOT / 'models'), 'Modelo GGUF (*.gguf)')
         if path:
-            self.model.setText(path)
+            (field if field is not None else self.model).setText(path)
 
     def model_dialog(self):
         dialog = QDialog(self)
@@ -539,6 +552,8 @@ class Studio(QMainWindow):
     def apply_settings(self):
         result = {'source': self.source_language.currentData(), 'target': self.target_language.currentData(),
                   'direction': self.direction.currentData(), 'backend': self.backend.currentData(), 'model_path': self.model.text(),
+                  'ja_model_path': self.ja_model.text(),
+                  'sfx_preference': self.sfx_preference.currentData(),
                   'secondary_ocr': self.secondary_ocr.isChecked(),
                   'reviewer_enabled': self.reviewer_enabled.isChecked(),
                   **{key: control.isChecked() for key, control in self.category_checks.items()}}
@@ -546,8 +561,9 @@ class Studio(QMainWindow):
                   ('threads', self.threads), ('context_tokens', self.context), ('window', self.context_window))
         for name, widget in limits:
             result[name] = widget.value() or None
+        count = 0
         if self.project_id:
-            self.store.options(self.project_id, result)
+            _, count = self.store.options(self.project_id, result)
         else:
             self.store.configure(result)
         preferences = {'light_theme': self.theme.isChecked(), 'notifications': self.notifications.isChecked(),
@@ -555,7 +571,7 @@ class Studio(QMainWindow):
         self.store.configure(preferences)
         self.resources_timer.setInterval(preferences['metrics_interval'])
         QApplication.instance().setStyleSheet(stylesheet(preferences['light_theme']))
-        self.toast('Ajustes guardados.')
+        self.toast(f'Ajustes guardados. {count} efectos pendientes de actualizar.' if count else 'Ajustes guardados.')
 
     def graphs_changed(self, enabled, save=True):
         self.graph.setVisible(enabled)
@@ -742,9 +758,12 @@ class Studio(QMainWindow):
         if self.project_id:
             project = self.store.project(self.project_id)
             self.load_settings(project['options'])
+            self.editor.set_characters(project['options'].get('characters', []))
             self.profile.blockSignals(True)
             set_combo(self.profile, project['options']['mode'])
             self.profile.blockSignals(False)
+        else:
+            self.editor.set_characters([])
         self.refresh_pages()
 
     def refresh_pages(self):
@@ -813,11 +832,11 @@ class Studio(QMainWindow):
             self.preliminary = self.preliminary_key = None
         chapter = page['chapter'] or Path(page['ref']).parent.name
         self.pages_heading.setText(f'PÁGINAS · {chapter}' if chapter else 'PÁGINAS')
-        sig = (self.project_id, self.page_number, page['revision'], page['regions'], page['warnings'])
+        sig = (self.project_id, self.page_number, page['revision'], page['regions'], page['warnings'], page.get('diagnostics'))
         if sig != self.page_signature:
             self.page_signature = sig
             focused = QApplication.focusWidget()
-            typing = focused in (self.editor.target, self.editor.source, self.editor.box, self.editor.size_input)
+            typing = isinstance(focused, (QTextEdit, QLineEdit, QSpinBox, QComboBox)) and self.editor.isAncestorOf(focused)
             if not typing or self.editor.page_key != sig[:2]:
                 self.editor.set_page(sig[:2], page['regions'], page['warnings'], self.original_size)
                 self.show_page()
@@ -911,14 +930,79 @@ class Studio(QMainWindow):
         page = self.page_view or {}
         mode = self.display_mode.currentData()
         image = self.preliminary if self.preliminary is not None else self.translated
+        if mode == 'background':
+            image = self.background_preview(page)
         rtl = False
         if mode == 'spread' and self.project_id:
             rtl = self.store.project(self.project_id)['options']['direction'] == 'rtl'
             self.load_adjacent()
         regions = self.panels if mode == 'panels' else page.get('regions', [])
+        diagnostics = page.get('diagnostics', {})
+        if mode == 'detections':
+            entries = diagnostics.get('detection', {}).get('detections', ())
+            regions = [{**entry, 'id': None, 'tooltip': ' · '.join(str(entry.get(key, '')) for key in
+                                                                  ('source', 'status', 'text', 'reason') if entry.get(key)),
+                        'color': '#ffbc80' if entry.get('source') != 'principal' else '#65dcee'}
+                       for entry in entries if entry.get('box')]
+        elif mode == 'audit':
+            regions = [{**entry, 'id': entry.get('region_id'), 'tooltip': entry['message'], 'color': '#ffaf71'}
+                       for entry in diagnostics.get('audit', ()) if entry.get('box')]
+        elif mode == 'masks':
+            regions = []
+            for entry in diagnostics.get('render', ()):
+                if entry.get('mask_box'):
+                    label = 'Máscara de glifos' + (' · MI-GAN' if entry.get('neural_repair') else '')
+                    for polygon in entry.get('mask_polygons') or [None]:
+                        regions.append({'id': entry.get('region_id'), 'box': entry['mask_box'], 'polygon': polygon,
+                                        'color': '#ffbd7f', 'tooltip': label})
+                if entry.get('text_box'):
+                    regions.append({'id': entry.get('region_id'), 'box': entry['text_box'], 'color': '#7ceccc',
+                                    'tooltip': 'Rotulación'})
         self.viewer.show_pages(self.original, image, self.original_size, regions,
                                mode, self.editor_region, page.get('phase') not in ('done', 'review'), self.adjacent, rtl)
         self.set_region_crop()
+
+    def background_preview(self, page):
+        if not self.project_id or not page.get('translated_image'):
+            return None
+        key = (self.project_id, page['number'], page['revision'], page['translated_image'])
+        if key == getattr(self, 'background_key', None):
+            return self.background_image
+        if key == getattr(self, 'background_loading', None):
+            return None
+        self.background_loading = key
+        project = self.store.project(self.project_id)
+        data_dir = self.store.directory
+        basic = bool(self.worker_id) or self.monitor.sample()['ram_free'] < 3000
+
+        def decode():
+            from .imaging import load_page, render_page
+            from .repair_cache import RepairCache
+            from .worker import excluded
+            options = project['options']
+            layers = [region | {'skip': region.get('skip') or region.get('sfx_hold') or excluded(region, options)}
+                      for region in page['regions']]
+            if basic:
+                layers = [region | {'repair_complex': False, 'complex_repair': False} for region in layers]
+            with load_page(Path(project['source']), page['ref'], native_scan=options.get('native_scan', False)) as original:
+                background, _ = render_page(original, layers, target_language=options['target'], background_only=True,
+                                            repair_cache=RepairCache(data_dir / 'reparaciones'))
+                with background:
+                    return preview_image(background)
+
+        self.submit(key, decode, self.background_ready)
+        return None
+
+    def background_ready(self, key, result):
+        if key != getattr(self, 'background_loading', None):
+            return
+        self.background_loading = None
+        self.background_key = key
+        self.background_image = None if isinstance(result, Exception) else result
+        if isinstance(result, Exception):
+            self.toast('No se pudo componer la vista de fondo.')
+        if self.display_mode.currentData() == 'background':
+            self.show_page()
 
     def build_preliminary(self):
         page = self.page_view
@@ -933,7 +1017,10 @@ class Studio(QMainWindow):
 
         def render():
             from .imaging import load_page, render_page
-            layers = [region | {'repair_complex': False, 'complex_repair': False} for region in page['regions']]
+            from .worker import excluded
+            layers = [region | {'repair_complex': False, 'complex_repair': False,
+                                'skip': region.get('skip') or region.get('sfx_hold') or excluded(region, project['options'])}
+                      for region in page['regions']]
             with load_page(source, page['ref'], native_scan=native_scan) as image:
                 translated, _ = render_page(image, layers, target_language=target_language)
                 with translated:
@@ -1114,18 +1201,18 @@ class Studio(QMainWindow):
             self.toast('Selecciona una obra para editar sus personajes.')
             return
         from PySide6.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem
-        from .characters import GENDERS, TITLES, cast_records
+        from .characters import GENDERS, TITLES
 
         identifier = self.project_id
         dialog = QDialog(self)
         dialog.setWindowTitle('Personajes de la obra')
-        dialog.resize(760, 380)
+        dialog.resize(980, 460)
         layout = QVBoxLayout(dialog)
-        hint = text_label('Introduce el nombre que se verá en español y separa las grafías originales por comas. Indica el género y el tratamiento solo cuando estén confirmados.')
+        hint = text_label('Separa las grafías por comas. Para conservar un nombre o una lectura específica, escribe pares como 光=Hikaru o 光=ひかる.')
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        table = QTableWidget(0, 4)
-        table.setHorizontalHeaderLabels(('Nombre en español', 'Grafías originales', 'Género', 'Tratamiento'))
+        table = QTableWidget(0, 6)
+        table.setHorizontalHeaderLabels(('Identidad', 'Grafías originales', 'Formas de salida', 'Lecturas', 'Género', 'Tratamiento'))
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(table)
 
@@ -1133,14 +1220,18 @@ class Studio(QMainWindow):
             record = record or {'name': '', 'aliases': [], 'gender': '', 'address': ''}
             row = table.rowCount()
             table.insertRow(row)
-            table.setItem(row, 0, QTableWidgetItem(record['name']))
+            identity = QTableWidgetItem(record['name'])
+            identity.setData(IDENTIFIER, record.get('id'))
+            table.setItem(row, 0, identity)
             table.setItem(row, 1, QTableWidgetItem(', '.join(record['aliases'])))
+            for col, key in ((2, 'forms'), (3, 'readings')):
+                table.setItem(row, col, QTableWidgetItem(', '.join(f'{form}={value}' for form, value in record.get(key, {}).items())))
             gender = combo(GENDERS)
             title = combo({value: value.capitalize() if value else 'Usar el nombre' for value in TITLES})
             set_combo(gender, record['gender'])
             set_combo(title, record['address'])
-            table.setCellWidget(row, 2, gender)
-            table.setCellWidget(row, 3, title)
+            table.setCellWidget(row, 4, gender)
+            table.setCellWidget(row, 5, title)
 
         for record in self.store.project(identifier)['options'].get('characters', []):
             add_row(record)
@@ -1149,6 +1240,7 @@ class Studio(QMainWindow):
         actions = QHBoxLayout()
         actions.addWidget(button('Añadir personaje', lambda: add_row()))
         actions.addWidget(button('Quitar fila', lambda: table.removeRow(table.currentRow()) if table.currentRow() >= 0 else None))
+        actions.addWidget(button('Ver apariciones', lambda: self.cast_appearances_dialog(identifier)))
         actions.addStretch()
         layout.addLayout(actions)
         error = text_label('', 'warningText')
@@ -1158,17 +1250,81 @@ class Studio(QMainWindow):
 
         def save():
             try:
-                data = [{'name': table.item(row, 0).text(), 'aliases': table.item(row, 1).text().split(','),
-                         'gender': table.cellWidget(row, 2).currentData(), 'address': table.cellWidget(row, 3).currentData()}
+                data = [{'name': table.item(row, 0).text(), 'id': table.item(row, 0).data(IDENTIFIER),
+                         'aliases': table.item(row, 1).text().split(','), 'forms': self.parse_pairs(table.item(row, 2).text()),
+                         'readings': self.parse_pairs(table.item(row, 3).text()),
+                         'gender': table.cellWidget(row, 4).currentData(), 'address': table.cellWidget(row, 5).currentData()}
                         for row in range(table.rowCount())]
-                self.store.options(identifier, {'characters': cast_records(data)})
+                pages, count = self.store.confirm_cast(identifier, data)
+                self.editor.set_characters(self.store.project(identifier)['options'].get('characters', []))
                 dialog.accept()
-                self.toast('Fichas de personajes guardadas para esta obra.')
+                self.tick()
+                self.toast(f'{count} apariciones en {pages} páginas quedaron pendientes de retraducción.' if count
+                           else 'Fichas de personajes guardadas.')
             except ValueError as issue:
                 error.setText(str(issue))
 
         dialog_buttons.accepted.connect(save)
         layout.addWidget(dialog_buttons)
+        dialog.exec()
+
+    @staticmethod
+    def parse_pairs(text, separator=','):
+        pairs = {}
+        for entry in text.split(separator):
+            if not entry.strip():
+                continue
+            key, equals, value = entry.partition('=')
+            key, value = key.strip(), value.strip()
+            if not (equals and key and value) or key in pairs:
+                raise ValueError('Usa una equivalencia original=resultado por entrada. Cada original debe ser único.')
+            pairs[key] = value
+        return pairs
+
+    def cast_appearances_dialog(self, identifier):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Apariciones de personajes')
+        dialog.resize(650, 440)
+        layout = QVBoxLayout(dialog)
+        lines = [f"P. {item['page']} · {item.get('source', '')} → {item.get('display', '')}\n{item.get('evidence', '')}"
+                 for item in self.store.name_appearances(identifier)]
+        text = QPlainTextEdit('\n\n'.join(lines) if lines else 'Aún no hay apariciones analizadas.')
+        text.setReadOnly(True)
+        layout.addWidget(text)
+        layout.addWidget(button('Cerrar', dialog.accept))
+        dialog.exec()
+
+    def sfx_dialog(self):
+        if not self.project_id:
+            self.toast('Selecciona una obra para editar sus efectos.')
+            return
+        project_id = self.project_id
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Equivalencias de efectos')
+        dialog.resize(540, 360)
+        layout = QVBoxLayout(dialog)
+        hint = text_label('Escribe una equivalencia confirmada por línea, como バタン = ¡PAM!')
+        layout.addWidget(hint)
+        existing = self.store.project(project_id)['options'].get('sfx_overrides', {})
+        editor = QPlainTextEdit('\n'.join(f'{key} = {value}' for key, value in existing.items()))
+        layout.addWidget(editor)
+        error = text_label('', 'warningText')
+        layout.addWidget(error)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        actions.rejected.connect(dialog.reject)
+        layout.addWidget(actions)
+
+        def save():
+            try:
+                overrides = self.parse_pairs(editor.toPlainText(), '\n')
+                _, count = self.store.options(project_id, {'sfx_overrides': overrides})
+                dialog.accept()
+                self.tick()
+                self.toast(f'{count} efectos pendientes de actualizar.' if count else 'Equivalencias guardadas.')
+            except ValueError as exc:
+                error.setText(str(exc))
+
+        actions.accepted.connect(save)
         dialog.exec()
 
     def memory_dialog(self):

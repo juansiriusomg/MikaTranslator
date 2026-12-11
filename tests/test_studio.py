@@ -61,6 +61,31 @@ class StudioTest(unittest.TestCase):
         self.assertTrue(self.store.undo(project, 2, True))
         self.assertEqual(self.store.page(project, 2)['regions'][0]['translation'], 'Revisión')
 
+    def test_window_inspects_detections_masks_and_clean_background(self):
+        project = self.add('english_png')
+        regions = [{'id': 'r0001', 'original': 'We found the key. Keep it safe.',
+                    'translation': 'Encontramos la llave. Guárdala bien.',
+                    'box': [215, 130, 775, 330], 'language': 'en', 'kind': 'dialogue'}]
+        diagnostic = {'detection': {'detections': [
+            {'id': 'd0001', 'source': 'principal', 'box': regions[0]['box'],
+             'polygon': [[215, 130], [775, 130], [775, 330], [215, 330]],
+             'status': 'kept', 'text': regions[0]['original']}]}}
+        self.store.checkpoint(project, 1, 0, {'phase': 'translated', 'regions': regions, 'diagnostics': diagnostic})
+        worker = Work(self.store, project)
+        worker.validate_source()
+        worker.render(self.store.page(project, 1))
+        self.assertTrue(self.store.page(project, 1)['diagnostics']['render'])
+        window = Studio(self.store)
+        self.addCleanup(window.close)
+        self.wait_qt(lambda: window.original is not None and window.translated is not None)
+        for mode in ('detections', 'masks'):
+            window.display_mode.setCurrentIndex(window.display_mode.findData(mode))
+            tooltips = [item.toolTip() for item in window.viewer.left.scene().items() if item.toolTip()]
+            self.assertTrue(tooltips, mode)
+        window.display_mode.setCurrentIndex(window.display_mode.findData('background'))
+        self.wait_qt(lambda: getattr(window, 'background_image', None) is not None)
+        self.assertNotEqual(window.background_image, window.translated)
+
     def test_window_import_preview_and_worker_partial_export(self):
         window = Studio(self.store)
         self.addCleanup(window.close)
