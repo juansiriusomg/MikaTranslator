@@ -117,6 +117,12 @@ def japanese_review_flags(original, translated):
     return flags
 
 
+def _with_duration(diagnostics, stage, started):
+    timings = dict(diagnostics.get('timings_s', {}))
+    timings[stage] = round(time.monotonic() - started, 3)
+    return diagnostics | {'timings_s': timings}
+
+
 class Work:
     def __init__(self, store, identifier):
         self.store = store
@@ -131,6 +137,7 @@ class Work:
         self.pressure_reason = ''
         self.last_sample = 0
         self.source_stats = {}
+        self.model_load_seconds = 0.0
 
     @staticmethod
     def stat_key(path):
@@ -252,7 +259,9 @@ class Work:
         if available < floor:
             raise ResourcePause(f'Hay {available} MiB de RAM libre. Cargar el modelo requiere {floor} MiB. Reanuda cuando haya margen.')
         translator = LightTranslator(config) if use_light else Translator(config)
+        started = time.monotonic()
         translator.__enter__()
+        self.model_load_seconds += time.monotonic() - started
         self.translator, self.translation_config = translator, requested
         engine = ('OPUS-MT · modo ligero, sin contexto narrativo' if use_light
                   else f'{translator.model_path.name} · {translator.backend.upper()}')
@@ -267,6 +276,7 @@ class Work:
     def recognize(self, page, options, image=None):
         if page['phase'] not in ('pending', 'detecting'):
             return
+        started = time.monotonic()
         self.save(page, phase='detecting')
         detection = {}
         try:
@@ -280,7 +290,8 @@ class Work:
         except Exception as exc:
             self.save(page, phase='error', warnings=[f'Falló la lectura u OCR de la página ({type(exc).__name__}).'])
             return
-        self.save(page, phase='ocr', regions=regions, diagnostics={'detection': detection})
+        diagnostics = _with_duration(page.get('diagnostics', {}) | {'detection': detection}, 'ocr', started)
+        self.save(page, phase='ocr', regions=regions, diagnostics=diagnostics)
 
     def context(self, page, options, glossary=None):
         if glossary is None:
@@ -299,6 +310,8 @@ class Work:
     def translate(self, page, options):
         if page['phase'] not in ('ocr', 'translating'):
             return
+        started, load_baseline = time.monotonic(), self.model_load_seconds
+        inferences = 0
         self.save(page, phase='translating')
         if not page['regions']:
             self.save(page, phase='translated', warnings=['OCR sin texto. Revisa si se omitió alguna región.'])
@@ -405,6 +418,7 @@ class Work:
                     region['translation_engine'] = 'Glosario de la obra'
                 else:
                     model = self.model(options, source, options['target'])
+                    inferences += 1
                     output = model.translate(model_source, source, options['target'], neighbors, matching, **character_options)
                     if model.backend == 'marian':
                         region['translation_engine'] = 'OPUS-MT (ligero)'
@@ -425,6 +439,7 @@ class Work:
                 if ((retry or (problems and not evidence and options['mode'] == 'quality')) and original not in matching
                         and model.backend != 'marian'):
                     try:
+                        inferences += 1
                         alternate = model.translate(model_source, source, options['target'], cast, matching, **character_options)
                         region['alternative'] = alternate
                         alternative_flags, alternative_evidence = model_review(original, alternate, matching, model, options['target'])
@@ -442,7 +457,10 @@ class Work:
                     raise
                 region['review'] = [f'Traducción pendiente ({type(exc).__name__}).']
             self.save(page, regions=page['regions'])
-        self.save(page, phase='translated')
+        diagnostics = _with_duration(page.get('diagnostics', {}), 'translation', started)
+        diagnostics['translation_inferences'] = inferences
+        diagnostics['timings_s']['translator_load'] = round(self.model_load_seconds - load_baseline, 3)
+        self.save(page, phase='translated', diagnostics=diagnostics)
 
     @staticmethod
     def translate_sfx(region, original, source, neighbors, options):
@@ -525,6 +543,7 @@ class Work:
     def render(self, page, image=None):
         if page['phase'] not in ('translated', 'rendering'):
             return
+        started = time.monotonic()
         self.save(page, phase='rendering')
         location = self.store.illustration(self.identifier) / f"{page['number']:05d}-{uuid.uuid4().hex[:10]}.png"
         diagnostics = dict(page.get('diagnostics', {}))
@@ -551,14 +570,35 @@ class Work:
                 automatic_repair=options['mode'] in ('quality', 'night'),
                 prepare_repair=self.prepare_repair, checkpoint=self.check if job['status'] == 'running' else None,
             )
+            diagnostics = _with_duration(diagnostics, 'composition', started)
             if options['mode'] in ('balanced', 'quality', 'night'):
+                audit_started = time.monotonic()
                 audit = imaging.audit_page(original, output, layers, trace=diagnostics)
-                diagnostics['audit'] = audit
+                diagnostics = _with_duration(diagnostics | {'audit': audit}, 'audit', audit_started)
                 warnings.extend(f"{item['region_id']}: {item['message']}" if item.get('region_id') else item['message']
                                 for item in audit)
+                if (options['mode'] in ('quality', 'night') and job['status'] == 'running'
+                        and 'ocr_recovery' not in diagnostics
+                        and any(item.get('code') in ('unread_balloon', 'unread_art') for item in audit)):
+                    from .coverage_recovery import merge_recovered_regions, recover_missing_regions
+
+                    recovery_started = time.monotonic()
+                    additional, attempts = recover_missing_regions(
+                        original, page['regions'], audit, reading_order=options['direction'],
+                        source_language=options['source'], checkpoint=self.check,
+                    )
+                    diagnostics = _with_duration(diagnostics | {'ocr_recovery': attempts}, 'ocr_recovery', recovery_started)
+                    if additional:
+                        recovered = merge_recovered_regions(page['regions'], additional, original.size, options['direction'])
+                        output.close()
+                        self.save(page, phase='ocr', regions=recovered, diagnostics=diagnostics)
+                        return
+            save_started = time.monotonic()
             imaging.save_png(output, location)
+            diagnostics = _with_duration(diagnostics, 'publication', save_started)
         except imaging.ReconstructionDeferred as error:
-            self.save(page, phase='translated', diagnostics=diagnostics, warnings=[str(error)])
+            self.save(page, phase='translated', diagnostics=_with_duration(diagnostics, 'composition_wait', started),
+                      warnings=[str(error)])
             raise ResourcePause(str(error)) from error
         except (SourceChanged, Interrupted):
             raise

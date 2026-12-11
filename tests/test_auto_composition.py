@@ -99,3 +99,39 @@ class AutomaticCompositionTests(unittest.TestCase):
                 worker.render(pending)
             self.assertEqual(store.page(identifier,1)['phase'], 'done')
             self.assertEqual(store.page(identifier,1)['regions'], [region])
+
+    def test_recovery_requeues_only_once_before_publishing_current_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / 'input.png'
+            with Image.new('RGB', (430, 370), 'white') as picture:
+                picture.save(source)
+            store = Store(root / 'library')
+            identifier, _ = store.add(source, imaging.inspect_source(source), {'mode':'quality','source':'en'})
+            self.assertTrue(store.status(identifier, 'running', ('ready',)))
+            worker = Work(store, identifier)
+            worker.validate_source()
+            original = {'id':'r1','original':'Hello','translation':'Hola','box':[30,60,180,100]}
+            recovered = {'id':'recovered-0001','original':'Goodbye','box':[220,210,385,260],
+                         'ocr_recovery':{'code':'unread_balloon','corroborating_views':2}}
+            page = store.page(identifier,1)
+            self.assertTrue(store.checkpoint(identifier,1,page['revision'],{'phase':'translated','regions':[original]}))
+            audit = [{'code':'unread_balloon','box':[207,199,393,283], 'region_id':None,'message':'Globo sin OCR.'}]
+            attempts = [{'code':'unread_balloon','status':'accepted','region_id':'recovered-0001'}]
+            with (patch('app.imaging.render_page', side_effect=lambda *_a,**_k:(Image.new('RGB',(430,370),'white'),[])),
+                  patch('app.imaging.audit_page', return_value=audit),
+                  patch('app.coverage_recovery.recover_missing_regions', return_value=([recovered],attempts)) as recover):
+                worker.render(store.page(identifier,1))
+                pending = store.page(identifier,1)
+                self.assertEqual(pending['phase'],'ocr')
+                self.assertEqual(pending['regions'],[original,recovered])
+                self.assertEqual(pending['diagnostics']['ocr_recovery'],attempts)
+                self.assertIsNone(pending['translated_image'])
+                self.assertTrue(store.checkpoint(identifier,1,pending['revision'],{'phase':'translated',
+                                      'regions':[original,recovered | {'translation':'Adiós'}]}))
+                worker.render(store.page(identifier,1))
+                recover.assert_called_once()
+            finished = store.page(identifier,1)
+            self.assertEqual(finished['phase'],'review')
+            self.assertTrue(Path(finished['translated_image']).is_file())
+            self.assertEqual(finished['regions'][0]['translation'],'Hola')

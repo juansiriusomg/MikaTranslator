@@ -493,6 +493,12 @@ def _han_variants() -> tuple[set[str], set[str]]:
     return simplified - traditional, traditional - simplified
 
 
+_SHORT_ENGLISH_CUES = frozenset(
+    ("could", "did", "give", "here", "might", "please", "should", "take", "their", "them", "there",
+     "these", "they", "this", "those", "wait", "what", "when", "where", "which", "with", "would", "your")
+)
+
+
 def _language(text: str, manual: str, rtl: bool) -> str:
     if manual:
         return manual
@@ -505,6 +511,12 @@ def _language(text: str, manual: str, rtl: bool) -> str:
     if script == "latin":
         if tag in {"en", "es", "fr", "pt", "it", "de"} and certainty >= 0.78:
             return tag
+        if identifier is not None and tag == "en" and .35 <= certainty < .78 and text.isascii():
+            words = re.findall(r"[a-z]+", text.casefold())
+            if 3 <= len(words) <= 7 and _SHORT_ENGLISH_CUES.intersection(words):
+                ranked = identifier.rank(text)
+                if len(ranked) > 1 and certainty - ranked[1][1] >= .12:
+                    return "en"
         return "en" if identifier is None else "unknown"
 
     if (tag == "ja" and certainty >= 0.85) or (rtl and (tag != "zh" or certainty < 0.85)):
@@ -1193,7 +1205,15 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             _recognize_coverage(image, lines, trace, checkpoint, enclosures, scale)
     groups = _reading_order(_group_lines(lines, np.asarray(image.convert("L"))), rtl)
 
+    from .sfx_ocr import clipped_effect_candidate, recover_clipped_effect
+
+    def recognize_isolated_effect(pixels):
+        with _OCR_LOCK:
+            _, text, confidence = _ocr_engine()(pixels, use_det=False, use_cls=False, use_rec=True)
+        return (text[0], confidence[0]) if text and confidence else ("", 0.0)
+
     regions = []
+    clipped_budget = 3 if japanese and hybrid else 0
     for index, group in enumerate(groups, 1):
         scores = [line.confidence for line in group if line.confidence is not None]
         flags = []
@@ -1254,6 +1274,25 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             region["detected_style"] = style
             if kind == "sfx":
                 region["sfx_rotation_guess"] = style["rotation"]
+        if clipped_budget and not ruby_lines and clipped_effect_candidate(region):
+            clipped_budget -= 1
+            members = {id(line) for line in group}
+            nearby = [line.box for line in lines if id(line) not in members]
+            recovered = recover_clipped_effect(image, region, recognize_isolated_effect,
+                                              neighbors=nearby, checkpoint=checkpoint)
+            if recovered is not None:
+                written, confidence, fragments, polarity = recovered
+                box = _union(fragments)
+                kind = "sfx"
+                region.update(original=written, confidence=confidence, kind=kind, box=list(box),
+                              glyph_boxes=[list(item) for item in fragments],
+                              polygons=[[[l,t], [r-1,t], [r-1,b-1], [l,b-1]] for l,t,r,b in fragments],
+                              ocr_engine="PP-OCRv6 · recortes de tinta",
+                              ocr_recovery={"code":"clipped_effect", "corroborating_views":2, "polarity":polarity},
+                              flags=[flag for flag in flags if not flag.startswith(
+                                     ("Texto sobre una ilustración", "Tipo de texto sin confirmar"))])
+                if trace is not None:
+                    trace["passes"].append({"source":"recortes de tinta", "box":list(box), "detections":len(fragments)})
         if trace is not None:
             for line in group:
                 line.diagnostic["status"] = "kept" if line.text else "unread"
@@ -2093,7 +2132,8 @@ def _protect_art_lettering(image, box, effect, layout, neighbors):
     footprint = effect.footprint if effect is not None else layout[5]
     width, height = footprint[2]-footprint[0], footprint[3]-footprint[1]
     travel = max(10, min(40, (box[3]-box[1]) // 2))
-    search = _expanded(_union([box, footprint]), 10, travel + 12, image.size)
+    context = min(64, max(15, (box[2]-box[0]) // 5))
+    search = _expanded(_union([box, footprint]), context, travel + 12, image.size)
     protected = crossing_colour_lines(image, search, box)
     if protected is None:
         return True, layout, footprint
@@ -2275,6 +2315,8 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
     reflow_candidates = []
     # Finish the existing placement attempts before trying another position in a blocked balloon.
     for position, attempt in chain(pending, reflow_candidates):
+        if checkpoint is not None:
+            checkpoint()
         precise = attempt != "initial"
         reflow = attempt == "reflow"
         region, box = regions[position], boxes[position]
@@ -2471,7 +2513,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                                     "neural_repair": neural_count > before_repairs, "ctd_mask": ctd_count > before_ctd,
                                     "font_px": layout[1].size if layout is not None else None,
                                     "lines": layout[0].count("\n") + 1 if layout is not None else None,
-                                    "recovered": bool(reflow or (automatic and any(
+                                    "recovered": bool(region.get("ocr_recovery") or reflow or (automatic and any(
                                         step.get("method") in ("flat_components", "colour_ramp", "outline", "contrast", "ctd")
                                         for step in outcome["attempts"] if step["stage"] == "mask")))})
         painted.append(footprint)

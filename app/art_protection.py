@@ -26,4 +26,19 @@ def crossing_colour_lines(image, area, source_box):
     protected = ((inside > 0) & (sizes - inside >= 12) & (sizes >= 22)
                  & (sizes <= .2 * colourful.size) & (sizes < .48 * boxes))
     protected[0] = False
-    return protected[labels] if protected.any() else None
+    if not protected.any():
+        return None
+    traced = protected[labels]
+    yy, xx = np.nonzero(traced)
+    if len(xx) < 35:
+        return traced
+    points = np.column_stack((xx,yy)).astype(np.float32)
+    vx, vy, cx, cy = cv2.fitLine(points,cv2.DIST_L1,0,.03,.03).reshape(-1)
+    distances = np.abs((xx-cx)*vy-(yy-cy)*vx)
+    if np.quantile(distances,.82) > 2.1 or max(np.ptp(xx),np.ptp(yy)) < 40:
+        return traced
+    colour = np.median(rgb[traced],axis=0)
+    similar = np.max(np.abs(rgb.astype(np.int16) - colour),axis=2) <= 23
+    ys, xs = np.ogrid[:source.shape[0],:source.shape[1]]
+    along = np.abs((xs-cx)*vy-(ys-cy)*vx) <= 3.25
+    return traced | (along & colourful & similar)
