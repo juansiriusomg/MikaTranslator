@@ -50,6 +50,7 @@ class Entry:
     forms: tuple[str, ...]
     romanization: str
     readings: tuple[Reading, ...]
+    common_reading: Reading | None = None
 
 
 # Variants are explicit because vowel length, voicing, and repetition change emphasis.
@@ -64,7 +65,7 @@ ENTRIES = (
     Entry(('バタン', 'バタンッ'), 'BATAN', (
         Reading('cierre', '¡PAM!', 'SLAM', 'Un portazo', 'impact', ('ドア', '扉', '閉め', '閉ま', '玄関', 'puerta', 'portazo')),
         Reading('caída', '¡PUM!', 'THUD', 'Un golpe al caer', 'impact', ('倒れ', '転ん', '落下', '床に落', 'caída', 'suelo')),
-    )),
+    ), common_reading=Reading('impacto', '¡PAM!', 'BAM', 'Un golpe seco', 'impact')),
     Entry(('パタン', 'パタンッ'), 'PATAN', (
         Reading('cierre', 'CLAP', 'CLAP', 'Un cierre seco', 'motion'),
     )),
@@ -105,7 +106,7 @@ ENTRIES = (
     Entry(('ザアザア', 'ザーザー'), 'ZAA ZAA', (
         Reading('sonido', 'SHHHH', 'SHHHH', 'El ruido de la lluvia', 'vibration', ('雨', '傘', '雨音', '降っ', 'lluvia', 'aguacero')),
         Reading('sonido', 'SHHHH', 'STATIC', 'El siseo de la estática', 'irregular', ('ラジオ', '雑音', '電波', 'estática', 'radio')),
-    )),
+    ), common_reading=Reading('sonido', 'SHHHH', 'SHHHH', 'Un siseo continuo', 'vibration')),
     Entry(('ザワザワ',), 'ZAWA ZAWA', (
         Reading('sonido', 'MURMULLOS', 'MURMUR', 'Un murmullo colectivo', 'whisper', ('群衆', '観客', '話し声', '人々', 'multitud', 'público')),
         Reading('sensación', 'INQUIETUD…', 'UNEASY…', 'Una sensación de inquietud', 'light', ('心', '予感', '不安', 'inquietud', 'presagio')),
@@ -225,7 +226,7 @@ def interpret_sfx(
     preference: str = 'natural',
     overrides: Mapping[str, str] | None = None,
 ) -> EffectResult:
-    """Adapt a known effect to the local context or retain an explicit ambiguity."""
+    """Adapt a known effect using context, a shared reading or an explicit ambiguity."""
     if preference == 'original':
         return EffectResult('keep', evidence='Preferencia por conservar el efecto original.')
     if preference not in SFX_PREFERENCES:
@@ -254,6 +255,10 @@ def interpret_sfx(
     best = [(reading, cues) for reading, cues in matches if cues] if len(matches) > 1 else matches
     alternatives = tuple(dict.fromkeys(f'{reading.natural} · {reading.descriptive}' for reading in entry.readings))
     if len(best) != 1:
+        if (reading := entry.common_reading) is not None:
+            return EffectResult('fallback', getattr(reading, preference), reading.style,
+                                'Las lecturas comparten este efecto. La causa concreta queda sin confirmar.',
+                                alternatives, category=reading.category)
         return EffectResult('ambiguous', alternatives=alternatives,
                             warning='Efecto ambiguo. El original se conserva hasta confirmar el sentido.')
     reading, cues = best[0]

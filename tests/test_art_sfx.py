@@ -43,6 +43,43 @@ class EffectInterpretationTests(unittest.TestCase):
         self.assertEqual(len(unknown.alternatives), 2)
         self.assertIn('鍵', lock.evidence)
 
+    def test_common_impact_never_invents_a_door_or_fall(self):
+        result = interpret_sfx('ばたんっ！')
+        self.assertEqual((result.status, result.translation, result.category), ('fallback', '¡PAM!', 'impacto'))
+        self.assertEqual(result.style, 'impact')
+        self.assertIn('sin confirmar', result.evidence)
+        self.assertFalse(result.warning)
+        self.assertEqual(len(result.alternatives), 2)
+        self.assertEqual(interpret_sfx('バタン', preference='descriptive').translation, 'Un golpe seco')
+        self.assertEqual(interpret_sfx('バタン', preference='international').translation, 'BAM')
+        self.assertEqual(interpret_sfx('バタン', ['扉を閉めた。'], preference='descriptive').translation, 'Un portazo')
+        fall = interpret_sfx('バタン', ['何かが床に落ちた。'], preference='descriptive')
+        self.assertEqual((fall.status, fall.translation), ('translated', 'Un golpe al caer'))
+        self.assertIn('床に落', fall.evidence)
+        self.assertEqual(interpret_sfx('バタン', ['扉の横で倒れた。']).status, 'fallback')
+
+    def test_shared_sound_is_a_curated_fallback_and_preserves_manual_preferences(self):
+        hiss = interpret_sfx('ザーザー', preference='descriptive')
+        self.assertEqual((hiss.status, hiss.translation), ('fallback', 'Un siseo continuo'))
+        self.assertEqual(interpret_sfx('ザーザー', ['雨音がした。'], preference='descriptive').translation,
+                         'El ruido de la lluvia')
+        self.assertEqual(interpret_sfx('ゴゴゴ').status, 'ambiguous')
+        self.assertEqual(interpret_sfx('パチパチ').status, 'ambiguous')
+        self.assertEqual(interpret_sfx('バタン', preference='original').status, 'keep')
+        override = interpret_sfx('バタン', overrides={'バタン': '¡CRAC!'})
+        self.assertEqual((override.status, override.translation), ('translated', '¡CRAC!'))
+        self.assertIn('confirmada', override.evidence)
+
+    def test_worker_publishes_fallback_with_clear_evidence(self):
+        from app.worker import Work
+
+        region = {'kind': 'sfx'}
+        self.assertTrue(Work.translate_sfx(region, 'バタン', 'ja', [], {}))
+        self.assertEqual(region['translation'], '¡PAM!')
+        self.assertFalse(region['sfx_hold'])
+        self.assertEqual(region['sfx_review']['status'], 'fallback')
+        self.assertEqual(region['review'], [])
+
     def test_local_adaptation_profiles_and_confirmed_override(self):
         self.assertEqual(interpret_sfx('ドキドキ').translation, 'TUM TUM')
         self.assertEqual(interpret_sfx('ドキドキ', preference='international').translation, 'THUMP THUMP')
