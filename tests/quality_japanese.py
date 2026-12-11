@@ -29,9 +29,10 @@ CASES = (
     ('literal_luna', '月が空に昇った。', (), (r'\bluna\b', r'cielo|salió|subió'), ('Tsuki',)),
     ('lectura_escrita', '光（ひかる）はどう思う？', (), (r'\bHikaru\b', r'piensa|parece|opina'), ('la luz',)),
     ('tratamiento_neutro', '山田さんが来た。', (), (r'Yamada|山田', r'lleg|vin'), (r'señor(?:a|ita)?\b',)),
-    ('quien_viene', '黒田さんに明日早く来てほしい。', (), (r'que la señorita Kuroda (?:veng|lleg)', r'mañana'), ('con la señorita',)),
+    ('quien_viene', '黒田さんに明日早く来てほしい。', (), (r'que la señorita Kuroda (?:veng|lleg|vinier|vinies)', r'mañana'), ('con la señorita',)),
     ('negacion', 'その箱は絶対に開けるな。', (), (r'\bno\b|jamás|nunca', r'abr', r'caja'), ()),
-    ('referente', '大事にしてね。', ('鍵を渡すね。 → Te paso la llave.',), (r'(?:cuida|guarda|conserva).{0,10}la|(?:cuí|guár|consér)[a-z]+la',), ('cuídate',)),
+    ('referente', '大事にしてね。', ('鍵を渡すね。 → Te paso la llave.',),
+     (r'(?:cuida|guarda|conserva).{0,10}la|(?:cuíd|guárd|consérv)[a-z]*la',), ('cuídate',)),
     ('registro', 'まさか、本気で言ってるの？', (), (r'en serio|de verdad',), ()),
 )
 
@@ -45,7 +46,7 @@ def measure(args):
     def mib(value):
         return round(value / 2**20)
 
-    options = {'backend': args.backend, 'threads': 2, 'memory_floor_mib': 4100, 'context_tokens': 1536,
+    options = {'backend': args.backend, 'threads': 2, 'memory_floor_mib': args.ram_floor_mib, 'context_tokens': 1536,
                'gpu_layers': args.gpu_layers, 'vram_floor_mib': 1152}
     if args.model:
         options['model_path'] = str(args.model.resolve())
@@ -99,6 +100,7 @@ def main():
     parser.add_argument('--raw-names', action='store_true')
     parser.add_argument('--backend', choices=('cpu', 'vulkan'), default='cpu')
     parser.add_argument('--gpu-layers', type=int)
+    parser.add_argument('--ram-floor-mib', type=int, default=4100)
     parser.add_argument('--limit', type=int, default=len(CASES), choices=range(1, len(CASES) + 1))
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()

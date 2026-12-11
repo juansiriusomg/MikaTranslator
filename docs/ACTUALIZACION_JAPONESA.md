@@ -15,6 +15,8 @@ Las ejecuciones usaron dos hilos, 1.536 tokens de contexto y CPU. Los tiempos in
 
 En seis casos repetidos, PLaMo conservó los seis indicadores con 14 capas en Vulkan. Las seis llamadas sumaron 12,33 s, frente a 17,73 s en CPU. El pico del proceso bajó de 2.807 a 2.066 MiB de RAM y el mínimo de VRAM libre muestreado fue 1.536 MiB. Estas cifras corresponden a las llamadas de la muestra y no estiman por sí solas la duración de una obra completa.
 
+PLaMo 0.8B Q4_K_M se probó como alternativa de baja memoria con 12 capas en Vulkan. Pasó 13 de los mismos 14 casos en 13,08 s, con un pico de RSS de 786 MiB y un mínimo de VRAM libre muestreada de 2.138 MiB. Conservó quién debía venir en la frase «Me gustaría que la señorita Kuroda viniera mañana temprano», pero escribió «Cuítala bien» en el diálogo de la llave. El banco se corrigió para aceptar el subjuntivo válido y detectar ese error ortográfico. Las diferencias de hardware y configuración impiden comparar directamente sus tiempos con la corrida de 2B en CPU. [PLaMo 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/tree/437115d67f543bcf630eac1cdc0735f8cdee4b2e)
+
 SudachiPy 0.6.10 y el diccionario pequeño 20260428 se comprobaron en Windows. El índice de JMnedict de la prueba registró 613.080 grafías y 745.525 lecturas candidatas. Sirve para mostrar lecturas posibles, mientras que una ficha o el japonés de la obra aportan la evidencia de la decisión. El prototipo conservó «Hikaru» en la confesión y «la luz» al hablar de un pasillo. [Fuente de JMnedict](https://www.edrdg.org/enamdict/enamdict_doc.html)
 
 ```powershell
@@ -37,9 +39,12 @@ En cuatro recortes idénticos, el modelo alternativo Manga OCR INT8 obtuvo un CE
 
 También se probó Koharu HighRes ONNX en CPU sobre la página japonesa de 1000 × 780. Al delimitar la tinta de cada referencia, ambos métodos recuperaron cuatro regiones y clasificaron los dos efectos. El IoU medio de las cajas fue 0,751 para Koharu y 0,723 para el híbrido de Mika. Las máscaras de los dos efectos de Koharu obtuvieron IoU de 0,832 y 0,839. La inferencia tardó 113,18 s con dos hilos, alcanzó 2.822 MiB de RSS y dejó al menos 2.188 MiB de RAM libre en la medición. El híbrido de Mika mantiene su papel predeterminado con 0,702 s de mediana en esa página. [Koharu](https://github.com/koharu-rs/koharu#machine-learning-models) · [Conversión ONNX de Koharu](https://huggingface.co/erdeneetemp/koharu-layout-highres-onnx/tree/a5818861f184f496c2e45063c9542ffb7abccd37)
 
+Comic Text Detector ONNX se evaluó para proponer máscaras cuando falla la limpieza de fondos. En un recorte sintético con trama, la máscara obtuvo IoU de 0,867 sin recorte y 0,914 al limitarla a la zona de seguridad anotada. Al aplicarla con MI-GAN, el error absoluto medio sobre la tinta bajó de 108,17 a 61,89. Cambiaron 76 píxeles cercanos fuera de la tinta y cero píxeles del dibujo protegido en esa prueba. En el recorte privado de la página 5, el área propuesta quedó dentro de los polígonos OCR. Esa coincidencia geométrica permite evaluar el candidato y deja pendiente verificar su limpieza visual. El detector tardó 3,2–3,8 s por recorte en CPU, con picos muestreados de 601–646 MiB. [Comic Text Detector](https://github.com/dmMaze/comic-text-detector) · [Publicación de pesos](https://github.com/zyddnys/manga-image-translator/releases/tag/beta-0.2.1)
+
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m tests.quality_vision --repetitions 3
 .\.venv\Scripts\python.exe -X utf8 -m tests.quality_koharu --case japanese_1000 --threads 2
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_ctd --repair
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -q
 ```
 
