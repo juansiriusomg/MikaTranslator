@@ -72,7 +72,7 @@ ENTRIES = (
     Entry(('ガチャ', 'ガチャッ'), 'GACHA', (
         Reading('mecanismo', 'CLIC', 'CLICK', 'El clic de un mecanismo', 'motion', ('鍵', '錠', 'ロック', 'ボタン', 'cerradura', 'llave', 'pestillo')),
         Reading('cierre', 'CLAC', 'CLACK', 'Un golpe de apertura', 'impact', ('ドア', '扉', '開け', '取っ手', 'puerta', 'manija')),
-    )),
+    ), common_reading=Reading('sonido', 'CLAC', 'CLICK', 'Un chasquido mecánico', 'motion')),
     Entry(('カチッ', 'カチ'), 'KACHI', (
         Reading('mecanismo', 'CLIC', 'CLICK', 'Un clic seco', 'light'),
     )),

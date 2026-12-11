@@ -37,9 +37,9 @@ class EffectInterpretationTests(unittest.TestCase):
         conflicting = interpret_sfx('ガチャ', ['鍵が見える。', '扉はここ。'])
         self.assertEqual((lock.translation, opening.translation), ('CLIC', 'CLAC'))
         self.assertEqual((lock.category, opening.category), ('mecanismo', 'cierre'))
-        self.assertEqual(unknown.status, 'ambiguous')
-        self.assertEqual(conflicting.status, 'ambiguous')
-        self.assertIsNone(unknown.translation)
+        self.assertEqual((unknown.status, unknown.translation), ('fallback', 'CLAC'))
+        self.assertEqual((conflicting.status, conflicting.translation), ('fallback', 'CLAC'))
+        self.assertEqual(interpret_sfx('ガチャ', preference='descriptive').translation, 'Un chasquido mecánico')
         self.assertEqual(len(unknown.alternatives), 2)
         self.assertIn('鍵', lock.evidence)
 

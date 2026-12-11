@@ -106,3 +106,67 @@ def recover_clipped_effect(image, region, recognize, *, neighbors=(), checkpoint
             continue
         return readings[0][0],round(min(item[1] for item in readings),4),boxes,polarity
     return None
+
+_LARGE_KANA = {"ヤ":"ャ", "ユ":"ュ", "ヨ":"ョ", "ツ":"ッ", "ア":"ァ", "イ":"ィ", "ウ":"ゥ", "エ":"ェ", "オ":"ォ"}
+
+
+def small_kana_candidate(region):
+    text = normalize_effect(region.get("original", ""))
+    if (region.get("kind") not in ("art_text", "unknown") or region.get("language") != "ja"
+            or (region.get("confidence") or 0) < .75 or not _SHORT_KANA.fullmatch(text) or recognize_effect(text)):
+        return None
+    candidates = {text[:i] + _LARGE_KANA[letter] + text[i+1:] for i, letter in enumerate(text[1:],1)
+                  if letter in _LARGE_KANA}
+    actual = [value for value in candidates if recognize_effect(value)]
+    return actual[0] if len(actual) == 1 else None
+
+
+def corroborate_small_kana(image, region, candidate, recognize, *, checkpoint=None):
+    """Verify a possible full-size kana confusion in a perspective-corrected crop."""
+    from rapidocr.utils.process_img import get_rotate_crop_image
+
+    polygons = region.get("polygons") or []
+    if len(polygons) != 1:
+        return None
+    left, top, right, bottom = region["box"]
+    if (right-left)*(bottom-top) > 180_000:
+        return None
+    with image.crop((left,top,right,bottom)).convert("RGB") as raster:
+        pixels = cv2.cvtColor(np.asarray(raster),cv2.COLOR_RGB2BGR)
+    points = np.asarray(polygons[0],dtype=np.float32) - np.asarray((left,top),dtype=np.float32)
+    if points.shape != (4,2) or not np.isfinite(points).all():
+        return None
+    chip = get_rotate_crop_image(pixels, points)
+    if min(chip.shape[:2]) < 22:
+        return None
+    gray = cv2.cvtColor(chip,cv2.COLOR_BGR2GRAY)
+    dark, light = np.quantile(gray,(.15,.85))
+    masks = (gray <= int(dark)-45, gray >= int(light)+18)
+    verified, visible = [], np.zeros_like(gray,dtype=bool)
+    for binary in masks:
+        isolated = _isolated_ink(binary,gray.shape[0])
+        if not .018 <= float(np.mean(isolated)) <= .37:
+            return None
+        if checkpoint is not None:
+            checkpoint()
+        placed = cv2.cvtColor(np.where(isolated,0,255).astype(np.uint8),cv2.COLOR_GRAY2BGR)
+        written, score = recognize(placed)
+        if normalize_effect(written) != candidate or score < .86:
+            return None
+        verified.append(score)
+        visible |= isolated
+
+    confidence = round(min(verified),4)
+    width = int(max(np.linalg.norm(points[0]-points[1]),np.linalg.norm(points[2]-points[3])))
+    height = int(max(np.linalg.norm(points[0]-points[3]),np.linalg.norm(points[1]-points[2])))
+    if height >= 1.5*width or gray.shape != (height,width):
+        return confidence, polygons[0]
+    ink_x, ink_y, ink_w, ink_h = cv2.boundingRect(visible.astype(np.uint8))
+    margin = max(5, min(13, height//12))
+    l, t = max(0,ink_x-margin), max(0,ink_y-margin)
+    r, b = min(width-1,ink_x+ink_w+margin), min(height-1,ink_y+ink_h+margin)
+    grid = np.array([[0,0],[width,0],[width,height],[0,height]], dtype=np.float32)
+    refined = np.array([[[l,t],[r,t],[r,b],[l,b]]], dtype=np.float32)
+    inverse = cv2.getPerspectiveTransform(grid,points)
+    restored = cv2.perspectiveTransform(refined,inverse)[0] + np.float32((left,top))
+    return confidence, np.rint(restored).astype(int).tolist()

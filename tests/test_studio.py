@@ -253,6 +253,26 @@ class StudioTest(unittest.TestCase):
         light.assert_not_called()
         self.assertEqual(work.monitor.sample.call_count, 1)
 
+    def test_unknown_source_reuses_loaded_route_but_confirmed_english_switches(self):
+        project = self.add('single_pdf')
+        self.store.status(project, 'running')
+        work = Work(self.store, project)
+        work.monitor = Mock()
+        work.monitor.sample.return_value = {'ram_free': 7000}
+        japanese = MagicMock(pid=1010, backend='cpu', model_path=Path('japanese.gguf'))
+        general = MagicMock(pid=2020, backend='cpu', model_path=Path('general.gguf'))
+        with (patch('app.worker.DEFAULT_JAPANESE_MODEL') as installed,
+              patch('app.worker.Translator', side_effect=(japanese,general)) as engine):
+            installed.is_file.return_value = True
+            settings = work.job['options']
+            self.assertIs(work.model(settings,'ja','es'), japanese)
+            self.assertIs(work.model(settings,'unknown','es'), japanese)
+            self.assertIs(work.model(settings,'en','es'), general)
+            self.assertIs(work.model(settings,'unknown','es'), general)
+        self.assertEqual(engine.call_count,2)
+        japanese.__exit__.assert_called_once()
+        general.__exit__.assert_not_called()
+
     def test_quality_reports_missing_ram_without_opening_light_model(self):
         project = self.add('single_pdf')
         work = Work(self.store, project)

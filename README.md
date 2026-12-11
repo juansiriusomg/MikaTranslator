@@ -8,13 +8,13 @@ Abre **[INICIAR.bat](INICIAR.bat)**. Pulsa **Importar** o arrastra un PDF a la v
 
 Con clic derecho en una obra puedes elegir **Traducir desde cero…** o **Quitar de la biblioteca…**. **Vaciar biblioteca…** permite archivar todas las obras de una vez. La opción **Ajustes → Personajes…** guarda las grafías, el género y el tratamiento de cada personaje confirmado en la obra seleccionada.
 
-La instalación de este equipo incluye Python x64, OCR local, Hy‑MT3 con llama.cpp, OPUS‑MT ligero, MI‑GAN para reconstrucción por región y Qwen3.5 como revisor experimental. Para preparar otro entorno o reconstruir este, usa `INSTALAR.bat`. Ejecuta `DIAGNOSTICO.bat -VerifyModel` para comprobar el equipo y verificar los modelos. `REPARAR.bat` reinstala las dependencias fijadas y verifica los componentes instalados. Para respaldar las obras trabajadas, conserva `.data` junto con sus originales.
+La instalación prepara Python x64, OCR local, Hy‑MT3, OPUS‑MT ligero y MI‑GAN. PLaMo 2B, Comic Text Detector y LaMa se pueden añadir con los interruptores del instalador. La copia de producción preparada para este equipo ya incluye esos tres complementos. Ejecuta `DIAGNOSTICO.bat -VerifyModel` para comprobar el equipo y verificar los modelos. `REPARAR.bat` reinstala las dependencias fijadas y verifica los componentes instalados. Para respaldar las obras trabajadas, conserva `.data` junto con sus originales.
 
 ## Motores de traducción
 
-**Automático** en **Máxima calidad** conserva el GGUF contextual. En los otros perfiles puede usar OPUS‑MT INT8 para japonés e inglés hacia español cuando la RAM disponible es menor. El nombre del motor aparece durante el trabajo y queda registrado por región. Puedes elegir **GGUF en CPU**, **GGUF en Vulkan** u **OPUS‑MT ligero** en **Ajustes**. La activación de Vulkan depende del margen de RAM y VRAM y del soporte del binario local.
+**Máxima calidad automática** usa PLaMo 2B para japonés hacia español cuando está instalado y Hy‑MT3 como motor general. En los otros perfiles puede usar OPUS‑MT INT8 para japonés e inglés hacia español cuando la RAM disponible es menor. El nombre del motor aparece durante el trabajo y queda registrado por región. Puedes elegir **GGUF en CPU**, **GGUF en Vulkan** u **OPUS‑MT ligero** en **Ajustes**. La activación de Vulkan depende del margen de RAM y VRAM y del soporte del binario local.
 
-El motor ligero conserva el glosario de coincidencias exactas. Su traducción es por región. Para trabajar con el contexto de la obra, usa Hy‑MT3 y las notas de **Memoria narrativa**. En caso de presión crítica Mika guarda lo confirmado, cierra el proceso de trabajo y deja la obra en pausa.
+El motor ligero conserva el glosario de coincidencias exactas. Su traducción es por región. PLaMo y Hy‑MT3 incorporan glosario y diálogos próximos. Las notas de **Memoria narrativa** aportan evidencia editorial cuando la obra la necesita. En caso de presión crítica Mika guarda lo confirmado, cierra el proceso de trabajo y deja la obra en pausa.
 
 ## Documentación
 

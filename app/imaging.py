@@ -1162,6 +1162,41 @@ def _with_furigana(lines: list[_Line]) -> list[_Line]:
     return [line for line in lines if id(line) not in annotations]
 
 
+def _merge_effect_readings(regions, proposals, trace):
+    if not proposals:
+        return regions
+    by_id = {region["id"]: region for region in regions}
+    groups = {group["region_id"]: group for group in trace["groups"]} if trace is not None else {}
+    combined = {}
+    consumed = set()
+    for proposal in proposals:
+        ids = set(proposal["region_ids"])
+        parts = [region for region in regions if region["id"] in ids]
+        if len(parts) != len(ids) or not parts or ids & consumed:
+            continue
+        identifier = parts[0]["id"]
+        glyphs = proposal["glyph_boxes"]
+        combined[identifier] = parts[0] | {
+            "original": proposal["text"], "raw_ocr": "".join(by_id[r]["original"] for r in proposal["region_ids"]),
+            "confidence": proposal["confidence"], "kind": "sfx", "box": proposal["box"],
+            "glyph_boxes": glyphs, "polygons": [[[l,t],[r-1,t],[r-1,b-1],[l,b-1]] for l,t,r,b in glyphs],
+            "ocr_engine": "PP-OCRv6 · glifos alineados", "flags": [],
+            "ocr_recovery": {"code":"staggered_effect", "corroborating_views":2,
+                             "rectification_degrees":proposal["rectification_degrees"]},
+        }
+        consumed.update(ids)
+        if trace is not None:
+            detection_ids = [line for part in parts for line in groups[part["id"]]["detection_ids"]]
+            groups[identifier] |= {"detection_ids":detection_ids,"box":proposal["box"],"kind":"sfx"}
+            for other in ids - {identifier}:
+                groups.pop(other, None)
+            trace["passes"].append({"source":"glifos alineados", "box":proposal["box"], "detections":len(glyphs)})
+    if trace is not None:
+        trace["groups"] = list(groups.values())
+    return [combined.get(region["id"],region) for region in regions
+            if region["id"] not in consumed or region["id"] in combined]
+
+
 def detect_regions(image: Image.Image, reading_order: str, source_language: str = "auto", *,
                    secondary_ocr: bool = False, hybrid: bool = False, trace: dict | None = None,
                    checkpoint=None) -> list[dict]:
@@ -1205,7 +1240,8 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             _recognize_coverage(image, lines, trace, checkpoint, enclosures, scale)
     groups = _reading_order(_group_lines(lines, np.asarray(image.convert("L"))), rtl)
 
-    from .sfx_ocr import clipped_effect_candidate, recover_clipped_effect
+    from .sfx_ocr import (clipped_effect_candidate, corroborate_small_kana, recover_clipped_effect,
+                          small_kana_candidate)
 
     def recognize_isolated_effect(pixels):
         with _OCR_LOCK:
@@ -1274,6 +1310,23 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             region["detected_style"] = style
             if kind == "sfx":
                 region["sfx_rotation_guess"] = style["rotation"]
+        candidate = small_kana_candidate(region) if clipped_budget and not ruby_lines else None
+        if candidate:
+            clipped_budget -= 1
+            corrected = corroborate_small_kana(image, region, candidate, recognize_isolated_effect, checkpoint=checkpoint)
+            if corrected is not None:
+                confidence, polygon = corrected
+                updated_box = _box_for(np.asarray(polygon), *image.size)
+                if updated_box is not None:
+                    box = updated_box
+                    region.update(box=list(box), glyph_boxes=[list(box)], polygons=[polygon])
+                kind = "sfx"
+                region.update(original=candidate, confidence=confidence, kind=kind, ocr_engine="PP-OCRv6 · recortes de tinta",
+                              ocr_recovery={"code":"small_kana", "corroborating_views":2},
+                              flags=[flag for flag in flags if not flag.startswith(
+                                     ("Texto sobre una ilustración", "Tipo de texto sin confirmar"))])
+                if trace is not None:
+                    trace["passes"].append({"source":"recortes de tinta", "box":list(box), "detections":1})
         if clipped_budget and not ruby_lines and clipped_effect_candidate(region):
             clipped_budget -= 1
             members = {id(line) for line in group}
@@ -1304,6 +1357,11 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
         if any(line.first_pass is not None for line in group):
             region["ocr_first_pass"] = delimiter.join(line.first_pass if line.first_pass is not None else line.text for line in group)
         regions.append(region)
+    if japanese and hybrid:
+        from .sfx_staggered import recover_staggered_effects
+
+        recovered = recover_staggered_effects(image, regions, recognize_isolated_effect, checkpoint=checkpoint)
+        regions = _merge_effect_readings(regions, recovered, trace)
     if secondary_ocr:
         _windows_ocr(image, regions)
     return regions

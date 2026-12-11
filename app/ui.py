@@ -1810,7 +1810,11 @@ class Studio(QMainWindow):
             yes = QMessageBox.StandardButton.Yes
             no = QMessageBox.StandardButton.No
             cancel = QMessageBox.StandardButton.Cancel
-            choice_warn = QMessageBox.question(self, 'Exportación', '¿Incluir las páginas marcadas para revisión?', yes | no | cancel, no)
+            choice_warn = QMessageBox.question(
+                self, 'Exportación',
+                '¿Incluir también las páginas con avisos? Así se conservan todas las páginas disponibles.',
+                yes | no | cancel, yes,
+            )
             if choice_warn == cancel:
                 return
             with_review = choice_warn == yes

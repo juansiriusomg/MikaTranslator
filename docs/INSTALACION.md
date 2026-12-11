@@ -28,7 +28,7 @@ La instalación de la actualización japonesa añade SudachiPy y el diccionario 
 .\.venv\Scripts\python.exe -X utf8 -m app.japanese_lexicon 'C:\Ruta\JMnedict.xml.gz'
 ```
 
-`INSTALAR.bat -InstallJapaneseTranslator` prepara opcionalmente PLaMo 3 Translate 2B Q4_K_M. Ocupa 1,81 GB en disco y se verifica por SHA‑256. Para usarlo, selecciónalo en **Ajustes → Modelo japonés–español**. Hy‑MT3 sigue disponible como modelo general. El archivo y sus condiciones de uso pertenecen a Preferred Networks. [Revisión de PLaMo](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/tree/784723518cc5a92bdca184a79b4b9934c9543b2d) · [Licencia y usos permitidos](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF#license)
+`INSTALAR.bat -InstallJapaneseTranslator` prepara opcionalmente PLaMo 3 Translate 2B Q4_K_M. Ocupa 1,81 GB en disco y se verifica por SHA‑256. Máxima calidad automática lo selecciona para japonés con destino español cuando está instalado. **Ajustes → Modelo japonés–español** conserva la selección explícita. Hy‑MT3 es el motor general. El archivo y sus condiciones de uso pertenecen a Preferred Networks. [Revisión de PLaMo](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/tree/784723518cc5a92bdca184a79b4b9934c9543b2d) · [Licencia y usos permitidos](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF#license)
 
 ## Reparación
 
@@ -39,7 +39,7 @@ Cierra la aplicación antes de reparar para que Windows libere las bibliotecas y
 .\DIAGNOSTICO.bat -VerifyModel
 ```
 
-La reparación reinstala los paquetes fijados, restaura ambos motores desde sus archivos verificados y comprueba Hy-MT3, los reconocedores adicionales y la traducción ligera. Si el GGUF de Qwen ya está instalado, lo comprueba y lo restaura solo si el hash difiere. Si encuentra un GGUF distinto en una de las rutas fijadas, lo conserva en `.runtime/downloads` con un nombre fechado al colocar el archivo verificado. Los proyectos, los originales, las traducciones y las bases de datos se conservan.
+La reparación reinstala los paquetes fijados, restaura ambos motores desde sus archivos verificados y comprueba Hy-MT3, los reconocedores adicionales y la traducción ligera. También verifica PLaMo, Qwen, Comic Text Detector y LaMa cuando están instalados. Recupera un peso si su comprobación falla. Si encuentra un GGUF distinto en una de las rutas fijadas, lo conserva en `.runtime/downloads` con un nombre fechado al colocar el archivo verificado. Los proyectos, los originales, las traducciones y las bases de datos se conservan.
 
 ## Procedencia e integridad
 
@@ -81,14 +81,24 @@ En tres diálogos sintéticos, Qwen devolvió JSON válido y conservó correctam
 
 ## Reconstrucción de fondos
 
-El instalador prepara `models/inpaint/migan_pipeline_v2.onnx`, de 28 079 181 bytes, con SHA-256 `6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b`. Conserva el aviso MIT en el mismo directorio. El modelo se usa desde ONNX Runtime en CPU y se activa por región. Se descarga el artefacto de inferencia de la revisión fijada. [Pesos oficiales publicados por el primer autor](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) · [Licencia de los pesos](https://github.com/Picsart-AI-Research/MI-GAN/blob/main/LICENSE-WEIGHTS)
+El instalador prepara `models/inpaint/migan_pipeline_v2.onnx`, de 28 079 181 bytes, con SHA-256 `6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b`. Conserva el aviso MIT en el mismo directorio. El modelo se usa desde ONNX Runtime en CPU. Máxima calidad automática lo considera cuando la reparación clásica del recorte resulta insuficiente. Se descarga el artefacto de inferencia de la revisión fijada. [Pesos oficiales publicados por el primer autor](https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64) · [Licencia de los pesos](https://github.com/Picsart-AI-Research/MI-GAN/blob/main/LICENSE-WEIGHTS)
 
 Puedes añadir el detector de máscaras Comic Text Detector con `INSTALAR.bat -InstallComicTextDetector`. Ocupa 94 669 756 bytes. El instalador conserva su licencia GPL 3.0 y verifica SHA‑256 `1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f`. La detección se ejecuta en CPU cuando una edición de fondo complejo autorizada necesita una máscara adicional y existen polígonos OCR para delimitarla. `REPARAR.bat` vuelve a verificar el modelo si ya está instalado. [Publicación de pesos](https://github.com/zyddnys/manga-image-translator/releases/tag/beta-0.2.1) · [Licencia de la publicación](https://github.com/zyddnys/manga-image-translator/blob/162c05a0e6bd9c6170157b64b216f5a0f28196a2/LICENSE)
+
+LaMa se añade con `INSTALAR.bat -InstallLama`. El peso local `models/inpaint/lama_fp32.onnx` ocupa 208 044 816 bytes. La revisión Apache 2.0 está fijada a `c3c0c9e468934d62e79c329e35d82dd09ff8c444` y SHA‑256 `1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6`. Mika lo usa en CPU y dispone mosaicos de 512 px en recortes grandes. [Publicación de LaMa ONNX](https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444)
+
+Para preparar el mismo conjunto que usa la rama de producción en este equipo, ejecuta desde su carpeta.
+
+```powershell
+.\INSTALAR.bat -InstallJapaneseTranslator -InstallComicTextDetector -InstallLama
+.\DIAGNOSTICO.bat -VerifyModel
+```
 
 ## Licencias de los componentes
 
 - **Rotulación.** Comic Neue Bold e Italic se incluyen bajo SIL Open Font License 1.1. Los archivos proceden de la revisión `6b14a9ece26ffab0a37c9a697faf75b36f31f883` de Google Fonts. El [aviso distribuido](../assets/fonts/OFL.txt) acompaña a los archivos. [Proyecto de la fuente](https://github.com/crozynski/comicneue)
 
+- **División silábica.** Pyphen 0.19.0 se instala con el hash fijado. El diccionario español incluido conserva las licencias GPL 3+, LGPL 3+ y MPL 1.1+ declaradas por su distribución. [Pyphen](https://pyphen.org/) · [Procedencia y licencias del diccionario español](https://github.com/Kozea/Pyphen/blob/main/pyphen/dictionaries/README_hyph_es.txt)
 - **Traducción.** llama.cpp usa MIT y Tencent publica estos pesos Hy-MT3 bajo Apache 2.0. [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/b13079/LICENSE) · [Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/02969629feae5b30a9c084179517a5de188f8862/LICENSE.txt)
 - **Traducción ligera.** Los dos archivos originales de Helsinki-NLP incluyen CC BY 4.0. El instalador conserva la licencia y atribución de cada archivo y convierte los pesos a INT8 con CTranslate2 (MIT). SentencePiece usa Apache 2.0. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [CTranslate2](https://github.com/OpenNMT/CTranslate2/blob/master/LICENSE) · [SentencePiece](https://github.com/google/sentencepiece/blob/master/LICENSE)
 - **OCR e idiomas.** RapidOCR usa Apache 2.0 y documenta la atribución de los pesos PP-OCR incluidos. ONNX Runtime usa MIT y OpenCV usa Apache 2.0. Los diccionarios de OpenCC y el identificador py3langid mantienen la licencia y los avisos de sus proyectos. [RapidOCR y atribución de pesos](https://rapidai.github.io/RapidOCRDocs/main/en/model_licenses/) · [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) · [OpenCV](https://opencv.org/license/) · [OpenCC](https://github.com/BYVoid/OpenCC/blob/ver.1.1.9/LICENSE) · [py3langid](https://github.com/adbar/py3langid)

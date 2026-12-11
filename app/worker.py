@@ -131,6 +131,7 @@ class Work:
         self.path = Path(self.job['source'])
         self.translator = None
         self.translation_config = None
+        self.translation_source = None
         self.monitor = Monitor()
         self.repair_cache = RepairCache(self.store.directory / 'reparaciones')
         self.pressure = 0
@@ -201,6 +202,7 @@ class Work:
     def close_model(self):
         translator, self.translator = self.translator, None
         self.translation_config = None
+        self.translation_source = None
         if translator is not None:
             translator.__exit__(None, None, None)
 
@@ -211,7 +213,9 @@ class Work:
         base = PROFILES[mode]
         keys = ('threads', 'context_tokens', 'memory_floor_mib', 'vram_floor_mib')
         requested = {key: options.get(key) or base[key] for key in keys}
-        use_japanese_route = source == 'ja' and target == 'es'
+        unresolved = source in ('', 'auto', 'unknown', 'und')
+        route_source = self.translation_source if unresolved and self.translator is not None else source
+        use_japanese_route = route_source == 'ja' and target == 'es'
         japanese_model = options.get('ja_model_path') if use_japanese_route else None
         general_model = options.get('model_path')
         preferred = (use_japanese_route and mode in ('quality', 'night') and backend != 'marian'
@@ -229,6 +233,7 @@ class Work:
         loaded = self.translator
         if loaded is not None and loaded.pid is not None and requested == self.translation_config:
             if loaded.backend != 'marian' or LightTranslator.supports(source, target):
+                self.translation_source = route_source
                 return loaded
 
         if backend == 'marian' and not LightTranslator.supports(source, target):
@@ -263,6 +268,7 @@ class Work:
         translator.__enter__()
         self.model_load_seconds += time.monotonic() - started
         self.translator, self.translation_config = translator, requested
+        self.translation_source = route_source
         engine = ('OPUS-MT · modo ligero, sin contexto narrativo' if use_light
                   else f'{translator.model_path.name} · {translator.backend.upper()}')
         self.store.status(self.identifier, 'running', ('running',), engine)

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([switch]$Repair, [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator, [switch]$InstallComicTextDetector, [switch]$InstallLama)
 
 $ErrorActionPreference = 'Stop'
