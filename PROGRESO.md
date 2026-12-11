@@ -53,4 +53,4 @@
 
 - La rama `actualizacion-integral` se desarrolla en una copia separada de `v0.1.0`. Implementa evidencia de nombres por aparición, furigana, análisis lingüístico local, comparación de plantillas nativas, revisión selectiva y diagnósticos por página.
 - La ruta visual añade detección complementaria, agrupación reversible, interpretación y rotulación de efectos, máscaras con margen editable y auditoría. La primera página real pasó de tres a seis traducciones compuestas en la comparación del render.
-- Las 100 pruebas automatizadas pasaron. La medición sobre la obra real se ejecuta en una base separada. [Mediciones y alcance](docs/ACTUALIZACION_JAPONESA.md)
+- Las 107 pruebas automatizadas pasaron. La medición sobre la obra real se ejecuta en una base separada. [Mediciones y alcance](docs/ACTUALIZACION_JAPONESA.md)

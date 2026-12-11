@@ -65,7 +65,7 @@ En otro recorrido local se interrumpió el trabajador tras confirmar la primera 
 
 - La lectura de furigana se comprobó con OCR horizontal y vertical. Mika la vincula cuando la caja kana es pequeña y hay una sola base kanji claramente alineada. Las agrupaciones dudosas quedan separadas.
 - El control de máscaras permite ajustar el margen y ver el fondo sin rotulación. La corrección de un efecto puede ajustar estilo, rotación, curvatura o equivalencia. La unión y separación conserva las correcciones de los fragmentos.
-- La suite automatizada pasó 100 pruebas fuera de pantalla. Queda pendiente cerrar la medición de todas las páginas reales, ampliar la evaluación de onomatopeyas y verificar casos difíciles de reconstrucción.
+- La suite automatizada pasó 107 pruebas fuera de pantalla. También se comprobó que el visor cargue polígonos, máscaras y el fondo limpio sin abrir ventanas en el escritorio. Queda pendiente cerrar la medición de todas las páginas reales, ampliar la evaluación de onomatopeyas y verificar casos difíciles de reconstrucción.
 
 ## Mantenimiento
 
