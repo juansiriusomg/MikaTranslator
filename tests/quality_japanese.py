@@ -40,7 +40,7 @@ CASES = (
 def measure(args):
     if args.checkout:
         sys.path.insert(0, str(args.checkout.resolve()))
-    from app.resources import Monitor
+    from app.resources import Monitor, lower_priority
     from app.translation import Translator, TranslationError
 
     def mib(value):
@@ -50,10 +50,20 @@ def measure(args):
                'gpu_layers': args.gpu_layers, 'vram_floor_mib': 1152}
     if args.model:
         options['model_path'] = str(args.model.resolve())
+    manga_v3 = args.format == 'hy-mt2-manga-v3'
     if args.format:
-        options['translation_format'] = args.format
+        options['translation_format'] = 'hy-mt3-official' if manga_v3 else args.format
+    if manga_v3:
+        class MangaV3Benchmark(Translator):
+            def _request(self, endpoint, payload=None, timeout=10):
+                if endpoint == '/v1/chat/completions' and payload is not None:
+                    payload = payload | {'temperature': .15, 'min_p': 0.0}
+                return super()._request(endpoint, payload, timeout)
+
+        Translator = MangaV3Benchmark
     if args.raw_names:
         options['linguistic_analysis'] = False
+    lower_priority()
     parent = psutil.Process()
     monitor = Monitor()
     at_start = time.monotonic()
@@ -96,7 +106,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--checkout', type=Path)
     parser.add_argument('--model', type=Path)
-    parser.add_argument('--format', choices=('mika', 'hy-mt3-official', 'pfml3'))
+    parser.add_argument('--format', choices=('mika', 'hy-mt3-official', 'pfml3', 'hy-mt2-manga-v3'))
     parser.add_argument('--raw-names', action='store_true')
     parser.add_argument('--backend', choices=('cpu', 'vulkan'), default='cpu')
     parser.add_argument('--gpu-layers', type=int)
@@ -104,6 +114,8 @@ def main():
     parser.add_argument('--limit', type=int, default=len(CASES), choices=range(1, len(CASES) + 1))
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
+    if args.format == 'hy-mt2-manga-v3' and args.model is None:
+        parser.error('El formato de manga v3 requiere indicar el GGUF evaluado en --model.')
     report = measure(args)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
