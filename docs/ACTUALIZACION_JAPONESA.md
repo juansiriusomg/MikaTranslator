@@ -57,6 +57,8 @@ En cinco páginas con colisiones, un reintento de colocación protegiendo las ca
 
 En las primeras 30 páginas comparables, la versión anterior guardó 276 traducciones y el nuevo recorrido guardó 308. La composición más reciente de ese tramo colocó 217. Las traducciones restantes tienen obstáculos de OCR, limpieza o colocación. Los conteos de texto guardado y texto colocado miden fases diferentes.
 
+En las primeras ocho páginas, se comparó cada PNG con el escaneo original de las mismas dimensiones. La versión anterior modificó 40 de 73 áreas con traducción y la nueva modificó 65 de 81. El indicador cuenta una caja cuando al menos 15 píxeles y un 1,2 % del área cambian más de 18 niveles en algún canal. Mide cambios visibles aproximados dentro de regiones con traducción.
+
 La copia alcanzó 34 de 74 páginas antes de otra pausa automática por presión de recursos. Se exportaron esas 34 páginas a un PDF de comprobación y se verificó su apertura y su recuento. El original de la obra conservó el SHA‑256. La biblioteca de la versión inicial se comprobó por separado.
 
 En otro recorrido local se interrumpió el trabajador tras confirmar la primera página de una obra sintética de tres capítulos. Mika la recuperó como pausada, reanudó y exportó las 18 páginas. La primera imagen conservó sus bytes. El ensayo con OPUS‑MT duró 32,28 s.
