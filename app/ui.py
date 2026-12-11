@@ -9,6 +9,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from statistics import median
 
 from PySide6.QtCore import QLockFile, QPoint, QProcess, QProcessEnvironment, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox, QSplitter,
                                QSystemTrayIcon, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
+from .auto_resume import ResourceWait, limits_for_pause
 from .editor import Editor
 from .narrative import KINDS
 from .resources import Monitor, OwnedJob, terminate_owned_tree, worker_python
@@ -30,7 +32,7 @@ STATUS = {'ready': 'Lista', 'queued': 'En cola', 'running': 'Procesando', 'pausi
           'review': 'Requiere revisión', 'error': 'Error', 'pending': 'Pendiente', 'detecting': 'Detección y OCR',
           'ocr': 'OCR guardado', 'translating': 'Traduciendo', 'translated': 'Traducción preliminar',
           'revising': 'Revisando traducción', 'rendering': 'Reconstruyendo y componiendo', 'approved': 'Revisión confirmada'}
-MODES = {'light': 'Ligero', 'balanced': 'Equilibrado', 'quality': 'Máxima calidad', 'night': 'Nocturno'}
+MODES = {'light': 'Ligero', 'balanced': 'Equilibrado', 'quality': 'Máxima calidad automática', 'night': 'Nocturno'}
 LANGUAGES = {'auto': 'Automático por región', 'ja': 'Japonés', 'en': 'Inglés', 'es': 'Español',
              'ko': 'Coreano', 'zh': 'Chino simplificado', 'zh-TR': 'Chino tradicional', 'fr': 'Francés',
              'pt': 'Portugués', 'it': 'Italiano', 'de': 'Alemán', 'ru': 'Ruso'}
@@ -180,8 +182,15 @@ class Studio(QMainWindow):
         self.worker_interrupt = 0
         self.quit_after_worker = False
         self.closing = False
-        self.queue_hold = self.store.settings().get('queue_hold', False)
-        self.resume_after_hold = self.store.settings().get('queue_resume')
+        settings = self.store.settings()
+        self.queue_hold = settings.get('queue_hold', False)
+        self.resume_after_hold = settings.get('queue_resume')
+        self.auto_resume_enabled = bool(settings.get('auto_resume_resources', False))
+        self.resource_wait = None
+        self.manual_interrupt = None
+        self.last_resource_retry = None
+        self.resource_retries = 0
+        self.composition_refresh = (None, 0)
         self.pressure_ticks = 0
         self.monitor = Monitor()
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='mika')
@@ -282,6 +291,10 @@ class Studio(QMainWindow):
         self.subline = text_label('Importa un PDF, imágenes o un archivo CBZ para empezar.')
         self.subline.setWordWrap(True)
         middle.addWidget(self.subline)
+        self.composition_label = text_label()
+        self.composition_label.setWordWrap(True)
+        self.composition_label.hide()
+        middle.addWidget(self.composition_label)
         controls = QHBoxLayout()
         self.start_button = button('Iniciar', self.start_job, True)
         self.pause_button = button('Pausar', lambda: self.request_interrupt('pausing'))
@@ -471,10 +484,13 @@ class Studio(QMainWindow):
         self.notifications = QCheckBox('Notificaciones locales')
         self.secondary_ocr = QCheckBox('Consultar OCR de Windows en recortes dudosos')
         self.reviewer_enabled = QCheckBox('Revisión lingüística experimental en máxima calidad')
+        self.auto_resume_setting = QCheckBox('Reanudar automáticamente tras una pausa por recursos')
+        self.auto_resume_setting.setToolTip('Reanuda en esta sesión cuando la memoria y la temperatura tienen margen estable.')
         layout.addWidget(self.theme)
         layout.addWidget(self.notifications)
         layout.addWidget(self.secondary_ocr)
         layout.addWidget(self.reviewer_enabled)
+        layout.addWidget(self.auto_resume_setting)
         self.category_checks = {}
         for key, name in (('translate_sfx', 'Traducir onomatopeyas'), ('translate_signs', 'Traducir carteles'),
                           ('translate_notes', 'Traducir notas'), ('translate_decorative', 'Traducir texto decorativo')):
@@ -512,6 +528,7 @@ class Studio(QMainWindow):
         self.gpu_layers.setValue(-1 if layers is None else layers)
         settings = self.store.settings()
         self.notifications.setChecked(settings.get('notifications', True))
+        self.auto_resume_setting.setChecked(settings.get('auto_resume_resources', False))
         self.secondary_ocr.setChecked(options.get('secondary_ocr', False))
         self.reviewer_enabled.setChecked(options.get('reviewer_enabled', False))
         for key, control in self.category_checks.items():
@@ -574,8 +591,11 @@ class Studio(QMainWindow):
             _, count = self.store.options(self.project_id, result)
         else:
             self.store.configure(result)
+        self.auto_resume_enabled = self.auto_resume_setting.isChecked()
+        if self.resource_wait is not None:
+            self.resource_wait.safe_since, self.resource_wait.samples = None, 0
         preferences = {'light_theme': self.theme.isChecked(), 'notifications': self.notifications.isChecked(),
-                       'metrics_interval': self.interval.value() * 1000}
+                       'metrics_interval': self.interval.value() * 1000, 'auto_resume_resources': self.auto_resume_enabled}
         self.store.configure(preferences)
         self.resources_timer.setInterval(preferences['metrics_interval'])
         QApplication.instance().setStyleSheet(stylesheet(preferences['light_theme']))
@@ -1443,6 +1463,8 @@ class Studio(QMainWindow):
         if identifier is None or self.resume_after_hold == identifier:
             self.resume_after_hold = None
             self.store.configure({'queue_resume': None})
+        if self.resource_wait is not None and identifier in (None, self.resource_wait.project):
+            self.resource_wait = None
         self.refresh_projects(result if restart else None)
         self.tick()
         self.toast('La obra quedó lista para traducir desde cero.' if restart else 'Biblioteca actualizada. Las obras archivadas se pueden recuperar.')
@@ -1531,6 +1553,8 @@ class Studio(QMainWindow):
         self.tick()
 
     def set_queue_hold(self, hold):
+        if not hold:
+            self.resource_wait = None
         self.queue_hold = hold
         self.queue_button.setText('Reanudar cola' if hold else 'Pausar cola')
         resume = self.resume_after_hold
@@ -1541,15 +1565,24 @@ class Studio(QMainWindow):
 
     def request_interrupt(self, action, identifier=None):
         identifier = identifier or self.project_id
+        if identifier and identifier == self.worker_id:
+            self.manual_interrupt = identifier
+        pending_resume = self.resource_wait is not None and identifier == self.resource_wait.project
+        if pending_resume:
+            self.resource_wait = None
         if identifier and self.store.status(identifier, action, ('running',)):
             self.worker_interrupt = time.monotonic()
         elif identifier:
-            self.store.status(identifier, 'paused' if action == 'pausing' else 'stopped', ('queued',))
+            allowed = ('queued', 'paused') if pending_resume else ('queued',)
+            message = 'Pausa solicitada.' if action == 'pausing' else ''
+            self.store.status(identifier, 'paused' if action == 'pausing' else 'stopped', allowed, message)
         self.tick()
 
     def emergency(self):
         if not self.worker_id:
             return
+        self.manual_interrupt = self.worker_id
+        self.resource_wait = None
         self.resume_after_hold = None
         self.set_queue_hold(True)
         self.store.status(self.worker_id, 'stopping', ('running', 'pausing', 'queued'))
@@ -1573,19 +1606,20 @@ class Studio(QMainWindow):
             self.owned_job.close()
             self.owned_job = None
         identifier, self.worker_id = self.worker_id, None
+        manual = self.manual_interrupt == identifier
+        self.manual_interrupt = None
         self.worker_interrupt = 0
         if identifier:
             project = self.store.project(identifier)
             if project['status'] in ACTIVE or project['status'] == 'queued':
                 target = {'pausing': 'paused', 'stopping': 'stopped'}.get(project['status'], 'error')
-                self.store.status(identifier, target, (project['status'],),
-                                  'Último punto de control conservado.' if target != 'error' else 'El proceso se cerró inesperadamente.')
+                note = project['message'] if target == 'paused' else ''
+                fallback = 'Último punto de control conservado.' if target != 'error' else 'El proceso se cerró inesperadamente.'
+                self.store.status(identifier, target, (project['status'],), note or fallback)
             result = self.store.project(identifier)
             state = result['status']
-            message = result['message'].casefold()
-            if state == 'paused' and any(reason in message for reason in ('por presión', 'ram libre', 'ram disponible', 'vram disponible')):
-                self.resume_after_hold = None
-                self.set_queue_hold(True)
+            if state == 'paused' and not manual and not self.quit_after_worker:
+                self.observe_resource_pause(result)
             notices = {'done': 'Obra completada.', 'review': 'Una obra tiene páginas para revisar.',
                        'paused': 'Procesamiento en pausa. Recursos liberados.', 'stopped': 'Procesamiento detenido. Recursos liberados.',
                        'error': 'Una obra necesita atención.'}
@@ -1600,6 +1634,37 @@ class Studio(QMainWindow):
         else:
             self.tick()
 
+    def observe_resource_pause(self, project):
+        message = project['message']
+        identifier = project['id']
+        page = self.store.next_page(identifier)
+        retries = self.resource_retries if self.last_resource_retry == (identifier, page) else 0
+        limits = limits_for_pause(message, project['options'], retries)
+        if limits is None and not any(metric in message.casefold() for metric in ('ram libre', 'ram disponible', 'vram disponible')):
+            return
+        self.resume_after_hold = None
+        self.set_queue_hold(True)
+        wait = min(300, 30 * 2 ** min(4, retries - 1)) if retries else 0
+        self.resource_wait = ResourceWait(identifier, page, limits, time.monotonic() + wait) if limits and page is not None else None
+
+    def resume_when_safe(self, data, now=None):
+        wait = self.resource_wait
+        if (wait is None or not self.auto_resume_enabled or self.worker_id or not self.queue_hold
+                or self.quit_after_worker or self.process.state() != QProcess.ProcessState.NotRunning):
+            return
+        now = time.monotonic() if now is None else now
+        if not wait.ready(data, now):
+            return
+        if self.store.status(wait.project, 'queued', ('paused',)):
+            checkpoint = wait.project, wait.page
+            self.resource_retries = self.resource_retries + 1 if self.last_resource_retry == checkpoint else 1
+            self.last_resource_retry = checkpoint
+            self.set_queue_hold(False)
+            self.toast('El margen de recursos se estabilizó. La obra volvió a la cola.', notify=True)
+            self.tick()
+        else:
+            self.resource_wait = None
+
     def process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
             self.process_finished(1, QProcess.ExitStatus.CrashExit)
@@ -1612,6 +1677,19 @@ class Studio(QMainWindow):
             self.worker_id, self.worker_started = identifier, time.monotonic()
             self.process.start(self.worker_program, ['-m', 'app.worker', identifier])
 
+    def update_composition_label(self):
+        if not self.project_id:
+            self.composition_label.hide()
+            return
+        now = time.monotonic()
+        identifier, previous = self.composition_refresh
+        if identifier != self.project_id or now - previous >= 2:
+            counts = self.store.composition_counts(self.project_id)
+            self.composition_refresh = self.project_id, now
+            self.composition_label.setText('Regiones · {detected} detectadas · {translated} traducidas · '
+                                           '{composed} compuestas · {recovered} recuperadas'.format(**counts))
+        self.composition_label.show()
+
     def tick(self):
         if self.worker_interrupt and time.monotonic() - self.worker_interrupt >= 22 and self.worker_id:
             self.worker_interrupt = 0
@@ -1623,8 +1701,9 @@ class Studio(QMainWindow):
         status = project['status'] if project else None
         self.start_button.setEnabled(status in ('ready', 'queued', 'paused', 'stopped', 'error'))
         self.start_button.setText({'paused': 'Reanudar', 'error': 'Reintentar', 'queued': 'Activar cola'}.get(status, 'Iniciar'))
-        self.pause_button.setEnabled(status in ('running', 'queued'))
-        self.stop_button.setEnabled(status in ('running', 'queued'))
+        waiting = self.resource_wait is not None and self.resource_wait.project == self.project_id and status == 'paused'
+        self.pause_button.setEnabled(status in ('running', 'queued') or waiting and self.auto_resume_enabled)
+        self.stop_button.setEnabled(status in ('running', 'queued') or waiting)
         self.emergency_button.setEnabled(bool(self.worker_id))
         self.export_button.setEnabled(bool(project and project['completed']))
         self.clear_library_button.setEnabled(bool(projects) and not self.worker_id)
@@ -1640,7 +1719,9 @@ class Studio(QMainWindow):
             pct = round(100 * project['completed'] / project['total'])
             running = max(0, time.monotonic() - self.worker_started) if self.worker_id == self.project_id else 0
             elapsed = project['seconds'] + (running if status in ACTIVE else 0)
-            estimate = (elapsed / project['completed']) * (project['total'] - project['completed']) if project['completed'] and status in ACTIVE else 0
+            pending = project['total'] - project['completed'] - project['errors']
+            measurements = [p['elapsed'] for p in pages if p['phase'] in ('done', 'review') and p['elapsed'] > 0]
+            estimate = median(measurements[-8:]) * pending if len(measurements) >= 3 and status in ACTIVE else 0
             extra = f' · Restante aprox. {elapsed_text(estimate)}' if estimate else ''
             warnings = f" · {project['warnings']} para revisar" if project['warnings'] else ''
             options = self.store.project(self.project_id)['options']
@@ -1648,7 +1729,15 @@ class Studio(QMainWindow):
             target = LANGUAGES.get(options['target'], options['target'].upper())
             route = f'{origin} → {target}'
             speed = f" · {project['completed'] * 60 / elapsed:.1f} pág./min" if elapsed > 0 and project['completed'] else ''
-            self.subline.setText(f"{STATUS[status]} · {pct}% · {project['completed']}/{project['total']} páginas{warnings} · {elapsed_text(elapsed)}{extra}{speed}\n{route} · {MODES[options['mode']]} {project['message']}".strip())
+            current = next((p for p in pages if p['phase'] in ('detecting', 'translating', 'revising', 'rendering')), None)
+            phase = f" · Pág. {current['number']} · {STATUS[current['phase']]}" if current and status in ACTIVE else ''
+            validated = project['completed'] - project['warnings']
+            errors = f" · {project['errors']} con error" if project['errors'] else ''
+            recovery = ' · Reanudación automática en espera' if waiting and self.auto_resume_enabled else ''
+            self.subline.setText(f"{STATUS[status]} · {pct}% · Procesadas {project['completed']}/{project['total']} · "
+                                 f"Validadas {validated} · Pendientes {pending}{warnings}{errors}\n"
+                                 f"{route} · {MODES[options['mode']]}{phase} · {elapsed_text(elapsed)}{speed}{extra}\n"
+                                 f"{project['message']}{recovery}".strip())
         else:
             self.title.setText('Tu biblioteca')
             self.subline.setText('Importa un PDF, imágenes o un archivo CBZ para empezar.')
@@ -1656,6 +1745,7 @@ class Studio(QMainWindow):
             self.progress.setValue(0)
         self.page_prev.setEnabled(bool(self.page_number and self.page_number > 1))
         self.page_next.setEnabled(bool(self.page_number and self.page_number < len(pages)))
+        self.update_composition_label()
         self.schedule_thumbnails(pages)
         self.start_next()
 
@@ -1677,14 +1767,18 @@ class Studio(QMainWindow):
         high = (data['ram_free'] < 1800 or (data['gpu_temperature'] or 0) >= 87)
         if high and self.worker_id:
             self.pressure_ticks += 1
-            if self.pressure_ticks >= 2 and self.store.status(self.worker_id, 'pausing', ('running',),
-                                                             'Pausa automática por presión de recursos.'):
+            causes = [f"{data['ram_free']} MiB de RAM libre"] if data['ram_free'] < 1800 else []
+            if (data['gpu_temperature'] or 0) >= 87:
+                causes.append(f"GPU a {data['gpu_temperature']} °C")
+            note = f"Pausa automática por presión de recursos · {', '.join(causes)}."
+            if self.pressure_ticks >= 2 and self.store.status(self.worker_id, 'pausing', ('running',), note):
                 self.resume_after_hold = None
                 self.set_queue_hold(True)
                 self.worker_interrupt = time.monotonic() - 16
                 self.toast('Pausa automática por presión de recursos.', notify=True)
         elif data['ram_free'] >= 2150 and (data['gpu_temperature'] or 0) <= 82:
             self.pressure_ticks = 0
+        self.resume_when_safe(data)
         if self.graph_toggle.isChecked():
             self.graph.samples.append(data)
             self.graph.update()

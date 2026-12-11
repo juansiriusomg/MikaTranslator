@@ -489,6 +489,21 @@ class Store:
             return [dict(row) for row in db.execute('''SELECT number, ref, phase, translated_image, revision, elapsed, chapter
                 FROM pages WHERE project_id=? ORDER BY number''', (identifier,))]
 
+    def composition_counts(self, identifier):
+        with self.connect() as db:
+            row = db.execute("""WITH region_counts AS (
+                SELECT COUNT(*) FILTER (WHERE COALESCE(json_extract(region.value, '$.manual'), 0)=0) AS detected,
+                    COUNT(*) FILTER (WHERE LENGTH(TRIM(COALESCE(json_extract(region.value, '$.translation'), '')))>0
+                        AND COALESCE(json_extract(region.value, '$.skip'), 0)=0
+                        AND COALESCE(json_extract(region.value, '$.sfx_hold'), 0)=0) AS translated
+                FROM pages, json_each(pages.regions) AS region WHERE project_id=?1
+            ), placements AS (
+                SELECT COUNT(*) AS composed, COUNT(*) FILTER (WHERE json_extract(placement.value, '$.recovered')=1) AS recovered
+                FROM pages, json_each(pages.diagnostics, '$.render') AS placement
+                WHERE project_id=?1 AND phase IN ('done','review') AND translated_image IS NOT NULL
+            ) SELECT * FROM region_counts, placements""", (identifier,)).fetchone()
+            return dict(row)
+
     def next_page(self, identifier):
         with self.connect() as db:
             row = db.execute("SELECT number FROM pages WHERE project_id=? AND phase NOT IN ('done','review','error') ORDER BY number LIMIT 1",
