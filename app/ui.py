@@ -14,14 +14,15 @@ from statistics import median
 from PySide6.QtCore import QLockFile, QPoint, QProcess, QProcessEnvironment, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox, QSplitter,
-                               QSystemTrayIcon, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+                               QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox,
+                               QSplitter, QSystemTrayIcon, QTabWidget, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .auto_resume import ResourceWait, limits_for_pause
 from .editor import Editor
 from .narrative import KINDS
 from .resources import Monitor, OwnedJob, terminate_owned_tree, worker_python
+from .review_summary import read_review_summary
 from .sfx import SFX_PREFERENCES
 from .store import ACTIVE, DATA, ROOT, Store
 from .viewer import Viewer
@@ -59,7 +60,7 @@ def stylesheet(light=False):
     QPushButton:hover, QToolButton:hover { background: @hover; }
     QPushButton[primary="true"] { background: @accent; color: @on_accent; font-weight: 700; border: 1px solid @accent; }
     QPushButton:disabled { color: @quiet; border-color: @line; background: @panel; }
-    QComboBox, QSpinBox, QLineEdit, QTextEdit, QListWidget { background: @input; border: 1px solid @line; border-radius: 5px; padding: 4px; selection-background-color: @active; selection-color: @text; }
+    QComboBox, QSpinBox, QLineEdit, QTextEdit, QPlainTextEdit, QListWidget, QTreeWidget { background: @input; border: 1px solid @line; border-radius: 5px; padding: 4px; selection-background-color: @active; selection-color: @text; }
     QListWidget::item { padding: 6px 5px; border-radius: 3px; }
     QListWidget::item:selected { background: @active; color: @text; }
     QProgressBar { border: none; border-radius: 3px; background: @line; min-height: 5px; max-height: 5px; }
@@ -301,7 +302,10 @@ class Studio(QMainWindow):
         self.stop_button = button('Detener', lambda: self.request_interrupt('stopping'))
         self.emergency_button = button('Liberar recursos', self.emergency)
         self.emergency_button.setToolTip('Interrumpe la unidad en curso y conserva los puntos de control guardados.')
-        for action in (self.start_button, self.pause_button, self.stop_button, self.emergency_button):
+        self.review_summary_button = button('Resumen de revisión', lambda: self.review_summary())
+        self.review_summary_button.hide()
+        for action in (self.start_button, self.pause_button, self.stop_button, self.emergency_button,
+                       self.review_summary_button):
             controls.addWidget(action)
         controls.addStretch()
         middle.addLayout(controls)
@@ -1422,6 +1426,81 @@ class Studio(QMainWindow):
         else:
             self.store.configure(settings)
 
+    def review_summary(self, identifier=None):
+        identifier = identifier or self.project_id
+        if identifier:
+            self.submit(identifier, lambda: read_review_summary(self.store, identifier), self.show_review_summary)
+
+    def show_review_summary(self, identifier, groups):
+        if isinstance(groups, Exception):
+            self.toast('No se pudo abrir el resumen de revisión.')
+            return
+        try:
+            project = self.store.project(identifier)
+        except ValueError:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Resumen de revisión · {project['title']}")
+        dialog.resize(670, 450)
+        layout = QVBoxLayout(dialog)
+        pages = {number for group in groups for number, _ in group['pages']}
+        total = len(pages)
+        status = f'{total} páginas con incidencias' if total != 1 else '1 página con incidencias'
+        layout.addWidget(text_label(status if groups else 'No hay páginas pendientes de revisión.'))
+        if project['status'] == 'error' and project['message']:
+            warning = text_label(project['message'], 'warningText')
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        actions.rejected.connect(dialog.reject)
+        selected = []
+        if groups:
+            tree = QTreeWidget()
+            tree.setObjectName('reviewSummaryTree')
+            tree.setHeaderLabels(('Causa o página', 'Avisos'))
+            tree.header().setStretchLastSection(False)
+            tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+            tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            tree.setAccessibleName('Incidencias agrupadas por causa')
+            for group in groups:
+                count = sum(len(warnings) for _, warnings in group['pages'])
+                section = QTreeWidgetItem(tree, [group['label'], str(count)])
+                for number, warnings in group['pages']:
+                    entry = QTreeWidgetItem(section, [f'Página {number}', str(len(warnings))])
+                    entry.setData(0, IDENTIFIER, (number, warnings))
+            tree.topLevelItem(0).setExpanded(True)
+            layout.addWidget(tree, 1)
+            details = QPlainTextEdit(readOnly=True)
+            details.setAccessibleName('Detalle de los avisos de la página')
+            details.setMaximumHeight(125)
+            layout.addWidget(details)
+            visit = actions.addButton('Ir a la página', QDialogButtonBox.ButtonRole.ActionRole)
+            visit.setEnabled(False)
+
+            def refresh_detail():
+                item = tree.currentItem()
+                location = item.data(0, IDENTIFIER) if item is not None else None
+                visit.setEnabled(location is not None)
+                details.setPlainText('\n'.join(location[1]) if location is not None else '')
+
+            def navigate():
+                item = tree.currentItem()
+                location = item.data(0, IDENTIFIER) if item is not None else None
+                if location is not None:
+                    selected.append(location[0])
+                    dialog.accept()
+
+            tree.currentItemChanged.connect(refresh_detail)
+            tree.itemActivated.connect(lambda item, column: navigate())
+            visit.clicked.connect(navigate)
+        layout.addWidget(actions)
+        dialog.exec()
+        if selected:
+            self.refresh_projects(identifier)
+            if self.project_id == identifier:
+                self.follow.setChecked(False)
+                self.pages.setCurrentRow(selected[0] - 1)
+
     def queue_menu(self, position):
         item = self.library.itemAt(position)
         if not item:
@@ -1432,6 +1511,8 @@ class Studio(QMainWindow):
         menu.addAction('Dar prioridad', lambda: self.store.rank(identifier, True))
         menu.addAction('Enviar al final', lambda: self.store.rank(identifier, False))
         menu.addAction('Quitar de la cola', lambda: self.store.status(identifier, 'ready', ('queued',)))
+        if self.store.project(identifier)['status'] in ('review', 'error'):
+            menu.addAction('Resumen de revisión…', lambda: self.review_summary(identifier))
         menu.addSeparator()
         menu.addAction('Traducir desde cero…', lambda: self.archive_action(identifier, restart=True))
         menu.addAction('Quitar de la biblioteca…', lambda: self.archive_action(identifier))
@@ -1620,15 +1701,16 @@ class Studio(QMainWindow):
             state = result['status']
             if state == 'paused' and not manual and not self.quit_after_worker:
                 self.observe_resource_pause(result)
-            notices = {'done': 'Obra completada.', 'review': 'Una obra tiene páginas para revisar.',
+            notices = {'done': 'Obra completada.', 'review': 'Hay páginas pendientes en el resumen de revisión.',
                        'paused': 'Procesamiento en pausa. Recursos liberados.', 'stopped': 'Procesamiento detenido. Recursos liberados.',
-                       'error': 'Una obra necesita atención.'}
-            if state in notices:
-                self.toast(notices[state], notify=True)
+                       'error': 'Una obra necesita atención. Consulta el resumen de revisión.'}
             if self.resume_after_hold == identifier and not self.queue_hold and not self.quit_after_worker:
                 self.set_queue_hold(False)
-            if state in ('done', 'review') and not self.store.next_job():
-                self.toast('La cola terminó. Recursos liberados.', notify=True)
+            if state in notices:
+                notice = notices[state]
+                if state in ('done', 'review') and not self.store.next_job():
+                    notice = f'La cola terminó. {notice}'
+                self.toast(notice, notify=True)
         if self.quit_after_worker:
             self.close()
         else:
@@ -1705,6 +1787,7 @@ class Studio(QMainWindow):
         self.pause_button.setEnabled(status in ('running', 'queued') or waiting and self.auto_resume_enabled)
         self.stop_button.setEnabled(status in ('running', 'queued') or waiting)
         self.emergency_button.setEnabled(bool(self.worker_id))
+        self.review_summary_button.setVisible(bool(project and (project['warnings'] or project['errors'] or status == 'error')))
         self.export_button.setEnabled(bool(project and project['completed']))
         self.clear_library_button.setEnabled(bool(projects) and not self.worker_id)
         page = self.page_view or {}

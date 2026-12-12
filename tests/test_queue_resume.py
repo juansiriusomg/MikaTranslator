@@ -123,7 +123,9 @@ class StudioQueueRecoveryTests(unittest.TestCase):
 
     def test_progress_distinguishes_detected_translated_published_and_recovered(self):
         regions = [{'id': 'dialogue', 'translation': 'Abrimos.'}, {'id': 'manual', 'manual': True, 'translation': 'Hola.'},
-                   {'id': 'skipped', 'skip': True, 'translation': 'ZZ'}, {'id': 'empty'}]
+                   {'id': 'skipped', 'skip': True, 'translation': 'ZZ'}, {'id': 'empty'},
+                   {'id': 'number', 'original': '10 kg', 'translation': '10 kg'},
+                   {'id': 'logo', 'original': 'ROAD', 'translation': 'Road'}]
         published = {'render': [{'region_id': 'dialogue', 'recovered': True}, {'region_id': 'manual'}]}
         preliminary = {'render': [{'region_id': 'partial', 'recovered': True}]}
         self.store.checkpoint(self.identifier, 1, 0, {'phase': 'done', 'regions': regions, 'diagnostics': published,
@@ -131,7 +133,7 @@ class StudioQueueRecoveryTests(unittest.TestCase):
         self.store.checkpoint(self.identifier, 2, 0, {'phase': 'translated', 'regions': [{'id': 'part', 'translation': 'Sí.'}],
                                                       'diagnostics': preliminary, 'translated_image': str(self.source)})
         self.assertEqual(self.store.composition_counts(self.identifier),
-                         {'detected': 4, 'translated': 3, 'composed': 2, 'recovered': 1})
+                         {'detected': 6, 'translated': 3, 'composed': 2, 'recovered': 1})
         self.window.composition_refresh = (None, 0)
         self.window.tick()
         self.assertIn('Validadas 1 · Pendientes 1', self.window.subline.text())

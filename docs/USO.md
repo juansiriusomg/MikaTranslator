@@ -81,6 +81,10 @@ El editor sirve para resolver excepciones. Para solicitar una reconstrucción co
 
 **Ver advertencias** muestra todos los avisos de la página y el número de región cuando corresponde. **Requiere revisión** indica que hay que comprobar una posible omisión, traducción dudosa o problema de composición. Los avisos de clasificación pueden aparecer también en páginas completadas. Tras revisar la imagen, usa **Confirmar revisión** para incluir esa página en la exportación habitual. Las advertencias se conservan como referencia y una edición posterior requiere confirmar la versión nueva.
 
+Para localizar lo pendiente en toda la obra, abre **Resumen de revisión** junto a los controles de procesamiento o desde el menú de la biblioteca. Despliega una causa, selecciona una página y consulta los avisos completos en el panel inferior. El doble clic o **Ir a la página** abren esa página en el visor y desactivan **Seguir progreso**. El total de páginas cuenta una sola vez cada página, aunque tenga incidencias de varias clases.
+
+Mika conserva el dibujo cuando la propuesta coincide con el original, cuando detecta una serie numérica o cuando una lectura débil parece una marca aislada. Las interpretaciones dudosas se pueden corregir en el editor. Un rótulo conservado puede seguir visible en la imagen aunque haya un borrador en el campo de traducción. La vista **Comparar** muestra el resultado que se exporta.
+
 **Recomponer página** aplica el ajuste actual al interior del globo y la fuente de diálogo Comic Neue, conservando el OCR y la traducción guardados. **Retraducir página** vuelve a pasar los diálogos automáticos por el motor seleccionado y mantiene las correcciones manuales. Si la obra está pausada, **Reanudar** retoma el trabajo pendiente.
 
 En **Ajustes → Personajes…** puedes vincular varias grafías japonesas con el mismo nombre. El género y el tratamiento son campos independientes. Si se confirma el género pero se deja el tratamiento vacío, Mika usa el nombre sin título. Las fichas pertenecen a la obra seleccionada. Se conservan al reiniciar esa obra y al importar la misma fuente y el mismo rango desde el archivo.

@@ -495,7 +495,10 @@ class Store:
                 SELECT COUNT(*) FILTER (WHERE COALESCE(json_extract(region.value, '$.manual'), 0)=0) AS detected,
                     COUNT(*) FILTER (WHERE LENGTH(TRIM(COALESCE(json_extract(region.value, '$.translation'), '')))>0
                         AND COALESCE(json_extract(region.value, '$.skip'), 0)=0
-                        AND COALESCE(json_extract(region.value, '$.sfx_hold'), 0)=0) AS translated
+                        AND COALESCE(json_extract(region.value, '$.sfx_hold'), 0)=0
+                        AND (json_extract(region.value, '$.manual_translation')=1 OR
+                             TRIM(json_extract(region.value, '$.translation')) COLLATE NOCASE <>
+                             TRIM(COALESCE(json_extract(region.value, '$.original'), '')))) AS translated
                 FROM pages, json_each(pages.regions) AS region WHERE project_id=?1
             ), placements AS (
                 SELECT COUNT(*) AS composed, COUNT(*) FILTER (WHERE json_extract(placement.value, '$.recovered')=1) AS recovered
