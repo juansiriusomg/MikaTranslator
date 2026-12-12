@@ -46,7 +46,7 @@ Estas referencias orientan la primera comparación. La compatibilidad, licencia 
 
 - **Hy‑MT2 Manga v3 multilingüe.** Es el candidato directo japonés–español. El GGUF Q4_K_M usa arquitectura `hunyuan-dense`, ocupa 1.133.080.416 bytes y se publica bajo Apache 2.0. La revisión es `cf9644b7989e37907d6297ee078b440c76580bbb` y el SHA‑256 es `d427fa2033dc0855f5f93c51b6fd4ebbfcaa046ec3123b9a5beb34f537b22e62`. El autor documenta sensibilidad al glosario, tendencia a completar fragmentos y resultados en español cercanos a los del Hy‑MT2 base. La v5 posterior se especializa en inglés. La evaluación local usa la instrucción en inglés publicada por Tencent, temperatura 0,15 y `min_p=0` del ajuste especializado. [Hy‑MT2 Manga v3](https://huggingface.co/fumetodev/Hy-MT2-1.8B-JP-Manga-Finetune-v3-multilingual-GGUF) · [Formatos de Tencent](https://huggingface.co/tencent/Hy-MT2-1.8B#hy-mt2-translation-task-instruction-examples-chinese-english-comparison) · [Hy‑MT2 Manga v5](https://huggingface.co/fumetodev/Hy-MT2-1.8B-JP-Manga-Finetune-v5-GGUF)
 - **FumetoTranslate Manga JA.** Usa un encoder ModernBERT-ja y un decoder textual, con ventanas de 256 tokens ordenadas por página. Los dos ONNX INT8 suman 448.449.212 bytes y el autor publica resultados japonés–inglés con ONNX Runtime 1.31. Mika tiene 1.32. La publicación incluye el aviso MIT del encoder base y deja sin precisar una licencia para el conjunto de pesos exportados. Su modo de página puede aportar una referencia inglesa independiente cuando se aclare esa licencia. Los resultados publicados carecen de evaluación directa en español. [Modelo, gráficos y protocolo](https://huggingface.co/fumetodev/fumetotranslate-manga-ja-translator)
-- **MangaLMM.** El original Qwen2.5‑VL de 7B se evaluó en OCR y comprensión de escenas. La conversión estática `ac49dc8ebd474be8231a91cbe8c06dadd43c2e47` publica Q4_K_M de 4.683.072.512 bytes y un proyector Q8_0 de 853.119.744 bytes. La pareja suma 5.536.192.256 bytes antes de caché y búferes, por encima de la capacidad de la GTX 1650. La variante imatrix IQ2_XS pesa 2.469.020.896 bytes y remite al proyector de la publicación estática. Ambas publicaciones declaran MIT. El binario local anuncia `--mmproj` y carga parcial en GPU. Mika usa su servidor en modo textual. Una comprobación multimodal real tendría que medir conjuntamente reconocimiento, consumo y latencia con el proyector. La evidencia disponible justifica dejarlo fuera de la instalación de producción. [Paper MangaVQA/MangaLMM](https://arxiv.org/abs/2505.20298) · [Original](https://huggingface.co/hal-utokyo/MangaLMM) · [GGUF y proyectores](https://huggingface.co/mradermacher/MangaLMM-GGUF) · [Variantes imatrix](https://huggingface.co/mradermacher/MangaLMM-i1-GGUF)
+- **MangaLMM.** El original Qwen2.5‑VL de 7B se evaluó en OCR y comprensión de escenas. La conversión estática `ac49dc8ebd474be8231a91cbe8c06dadd43c2e47` publica Q4_K_M de 4.683.072.512 bytes y un proyector Q8_0 de 853.119.744 bytes. La pareja suma 5.536.192.256 bytes antes de caché y búferes, por encima de la capacidad de la GTX 1650. La variante imatrix IQ2_XS pesa 2.469.020.896 bytes y remite al proyector de la publicación estática. Ambas publicaciones declaran MIT. El binario local anuncia `--mmproj` y carga parcial en GPU. La instalación de producción mantiene el traductor textual. La prueba multimodal local de abajo midió la respuesta con el proyector y el coste de usarlo. [Paper MangaVQA/MangaLMM](https://arxiv.org/abs/2505.20298) · [Original](https://huggingface.co/hal-utokyo/MangaLMM) · [GGUF y proyectores](https://huggingface.co/mradermacher/MangaLMM-GGUF) · [Variantes imatrix](https://huggingface.co/mradermacher/MangaLMM-i1-GGUF)
 
 ### Prueba local de Hy‑MT2 Manga v3
 
@@ -56,6 +56,23 @@ Hy‑MT2 convirtió el deseo de que viniera Kuroda en una orden y sustituyó el 
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m tests.quality_japanese --format hy-mt2-manga-v3 --model '.data/diagnostico/hy-mt2-manga-v3/manga-v3a-Q4_K_M.gguf' --backend cpu --ram-floor-mib 4300 --output '.data/benchmarks/hy-mt2-manga-v3.json'
+```
+
+### Prueba multimodal local de MangaLMM
+
+Se verificaron tamaño y SHA‑256 del lenguaje GGUF IQ3_XXS, revisión `8bf73ec64cdf23ffc2ab32fd46608b157d28c39a`, y del proyector Q8_0 de la revisión estática. Juntos ocupan 3.967.633.376 bytes. El lenguaje y el proyector coinciden en 3.584 dimensiones. El cargador de llama.cpp b13079 reconoce `qwen2.5vl_merger` y el proyector incluye su patrón de atención por ventanas. MangaLMM se publica bajo MIT y el Qwen2.5‑VL 7B base bajo Apache 2.0. [Lenguaje y cuantización](https://huggingface.co/mradermacher/MangaLMM-i1-GGUF) · [Proyector](https://huggingface.co/mradermacher/MangaLMM-GGUF) · [Cargador de llama.cpp](https://github.com/ggml-org/llama.cpp/blob/b13079/tools/mtmd/mtmd-model.cpp) · [Qwen2.5‑VL](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct)
+
+El mismo motor local procesó dos carteles PNG sintéticos por corrida con dos hilos de CPU, contexto de 1.024 tokens y un máximo de 256 tokens visuales por imagen. Las dos imágenes tenían el mismo diseño y códigos distintos. La configuración de MangaVQA usó su mensaje de sistema publicado y la misma pregunta en japonés para ambos carteles. [Marco de MangaVQA](https://arxiv.org/html/2505.20298v3#A4.SS1)
+
+| Instrucción | Respuestas a los carteles | Tiempo total | Pico de RSS del servidor | RAM libre mínima |
+| --- | --- | ---: | ---: | ---: |
+| Orden breve en inglés | Dos salidas vacías | 69,12 s | 3.782 MiB | 5.297 MiB |
+| MangaVQA en japonés | 4173 y 8296, ambas exactas | 84,59 s | 3.782 MiB | 5.292 MiB |
+
+La segunda corrida cargó en 3,69 s y tardó 40,39 y 40,52 s en contestar. El primer intento terminó con código 1 por respuestas vacías y el segundo con código 0. El contraste demuestra que la salida dependió de la imagen con el marco japonés. La prueba cubre dos carteles y deja pendientes el OCR sobre páginas reales y la atribución de hablantes. Por latencia y alcance, MangaLMM queda como diagnóstico local.
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_multimodal --prompt-style manga-vqa --output '.data/benchmarks/mangalmm-vqa-sintetico.json'
 ```
 
 ### Métodos y límites de las referencias
