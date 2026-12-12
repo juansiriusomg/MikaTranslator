@@ -10,7 +10,7 @@ from app import imaging
 from app.store import Store
 from app.translation import contextual_english_glossary, strip_response_labels
 from app.worker import (ResourcePause, Work, _invariant_measurements, _measurement_language,
-                        _page_language, _separate_fractional_tail, _weak_english_mark)
+                        _page_language, _separate_fractional_tail, _weak_english_mark, review_flags)
 from tests.composition_fixtures import composition_cases
 
 
@@ -175,6 +175,9 @@ class AutomaticCompositionTests(unittest.TestCase):
         self.assertTrue(_invariant_measurements("0\n0\n日"))
         self.assertTrue(_invariant_measurements("-12,5 kg"))
         self.assertTrue(_invariant_measurements("180 190 200"))
+        self.assertTrue(_invariant_measurements("42g)"))
+        self.assertTrue(_invariant_measurements("=45.7g"))
+        self.assertTrue(_invariant_measurements("OOOOO\n7 8 9 10 11"))
         self.assertTrue(_invariant_measurements("(2 + 3 + 4)"))
         self.assertTrue(_invariant_measurements("x=2\nY=23"))
         self.assertFalse(_invariant_measurements("x=2\nSubtotal=23\nA handwritten note"))
@@ -184,6 +187,19 @@ class AutomaticCompositionTests(unittest.TestCase):
         self.assertFalse(_invariant_measurements("Give me 12 apples"))
         self.assertFalse(_invariant_measurements("日"))
         self.assertFalse(_invariant_measurements("12人"))
+
+    def test_chart_cells_and_formulas_stay_separate_from_paragraphs(self):
+        def split(*readings):
+            lines = [imaging._Line((30, 25*i, 350, 25*i+21), [], text, .91, 'en', False)
+                     for i, text in enumerate(readings)]
+            return [[line.text for line in group] for group in imaging._diagram_groups(lines)]
+
+        self.assertEqual(split("Add the values", "(35+40+65)", "3 observations"),
+                         [["Add the values"], ["(35+40+65)"], ["3 observations"]])
+        self.assertEqual(split("Result", "OOOO", "15 20 25 30"), [["Result"], ["OOOO", "15 20 25 30"]])
+        self.assertEqual(split("We need", "25 boxes."), [["We need", "25 boxes."]])
+        self.assertEqual(split("5 10 15", "20", "The graph shows"),
+                         [["5 10 15", "20"], ["The graph shows"]])
 
     def test_weak_marks_use_page_evidence_and_respect_explicit_readings(self):
         phrase = {'original': 'Should we stay?', 'language': 'en', 'confidence': .99}
@@ -197,6 +213,29 @@ class AutomaticCompositionTests(unittest.TestCase):
         self.assertTrue(_weak_english_mark(letter, language))
         self.assertFalse(_weak_english_mark(letter | {'ocr_candidate': 'D'}, language))
         self.assertFalse(_weak_english_mark(letter | {'raw_ocr': 'P'}, language))
+
+    def test_horizontal_line_needs_agreement_and_a_reliable_neighbor(self):
+        first, second = (15, 15, 222, 50), (61, 46, 181, 85)
+        group = [imaging._Line(first, polygon(first), 'We can go', .98, 'en', False),
+                 imaging._Line(second, polygon(second), 'How orr', .51, 'en', False)]
+        with Image.new('RGB', (250, 110), 'white') as page:
+            def reread(*results):
+                scans = iter(results)
+                return imaging._reread_english_line(page, group, lambda crop: next(scans))
+            self.assertEqual(reread(('home now!', .99), ('home now!', .96)), ('We can go\nhome now!', .96, 1))
+            self.assertEqual(group[1].text, 'How orr')
+            self.assertIsNone(reread(('home now!', .99), ('home too!', .98)))
+            self.assertIsNone(reread(('home now!', .84)))
+            group[0].confidence = .73
+            self.assertIsNone(reread())
+            group[0].confidence = .99
+            group[1].text = '180g'
+            self.assertIsNone(reread())
+
+    def test_open_balloon_prose_uses_a_comic_font(self):
+        region = {'kind': 'art_text', 'glyph_boxes': [[0,0,150,40],[0,40,150,80]]}
+        layout = imaging._typeset('Vamos a ver qué pasa.', (0,0,180,90), region, (400,600), 'es')
+        self.assertEqual(Path(layout[1].path).name, 'ComicNeue-Bold.ttf')
 
     def test_pdf_layer_only_corrects_matching_word_boundaries(self):
         self.assertEqual(imaging._aligned_pdf_reading('We sho uld go!', 'We should go'), 'We should go!')
@@ -237,6 +276,13 @@ class AutomaticCompositionTests(unittest.TestCase):
         ]
         self.assertEqual(len(imaging._group_lines(examples,gray)),2)
 
+    def test_latam_plural_honors_explicit_glossary_and_leaves_voseo_alone(self):
+        self.assertTrue(review_flags('Come with me.', 'Venid vosotros conmigo.'))
+        self.assertTrue(review_flags('Your journey', 'Vuestro viaje'))
+        self.assertFalse(review_flags('Your journey', 'Vuestro viaje', {'Your': 'Vuestro'}))
+        self.assertFalse(review_flags('Come with me.', 'Vengan ustedes conmigo.'))
+        self.assertFalse(review_flags('Do you know?', '¿Vos sabés?'))
+
     def test_statistical_word_uses_context_and_preserves_other_senses(self):
         self.assertEqual(contextual_english_glossary('The mode is the most frequent value in the dataset.'),
                          {'mode':'moda'})
@@ -246,5 +292,11 @@ class AutomaticCompositionTests(unittest.TestCase):
                          {'median':'mediana','mode':'moda'})
         self.assertEqual(contextual_english_glossary('MEDIAN', ['The data show a frequency distribution.']),
                          {'MEDIAN':'mediana'})
+        self.assertEqual(contextual_english_glossary('SD Mode', ['The data show a frequency distribution.']),
+                         {'SD Mode':'SD moda'})
+        for label in ('AI Mode', 'USB Mode', 'TV Mode'):
+            self.assertEqual(contextual_english_glossary(label, ['Data, frequency and distribution.']), {})
+        self.assertEqual(contextual_english_glossary('There are multiple\nmodes.',
+                                                     ['The data show a frequency distribution.']), {'modes':'modas'})
         self.assertNotIn('median',contextual_english_glossary('The road median divides the lanes.',
                                                              ['Data show a frequency distribution.']))

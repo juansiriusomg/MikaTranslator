@@ -94,7 +94,9 @@ def _invariant_measurements(text, source_language='auto'):
         # Keep mixed cells fixed, but let complete sentences through for translation.
         return all(_EQUATION_ROW.fullmatch(value.strip()) or re.fullmatch(r'[A-Za-z]*\d+\w*', value.strip())
                    or re.fullmatch(r'[A-Za-z]{1,8}\s*=\s*\d+[A-Za-z]+', value.strip()) for value in values)
-    measurements = [bool(_MEASUREMENT.fullmatch(value.strip())) for value in values]
+    if any(re.fullmatch(r'[Oo○]{3,}', value.strip()) for value in values):
+        return all(_NUMERIC_LAYOUT.fullmatch(value) or re.fullmatch(r'[Oo0○]{3,}', value.strip()) for value in values)
+    measurements = [bool(_MEASUREMENT.fullmatch(value.strip(' ()[]='))) for value in values]
     if not any(measurements):
         return False
     isolated_marks = source_language == 'en' or sum(measurements) >= 2
@@ -185,10 +187,17 @@ def _same_visibility(original, translation):
     return bool(before) and (before == after or len(before) == 1 and after == f'[{before}]')
 
 
+_LATAM_REGISTER = 'Comprueba el tratamiento plural en español latinoamericano.'
+_PENINSULAR_PLURAL = re.compile(r'\b(?:vosotr[oa]s|vuestr[oa]s?)\b', re.IGNORECASE)
+
+
 def review_flags(original, translated, glossary=None):
     if not translated.strip():
         return ['Traducción vacía.']
     problems = []
+    if (_PENINSULAR_PLURAL.search(translated) and not _PENINSULAR_PLURAL.search(original)
+            and not any(_PENINSULAR_PLURAL.search(term) for term in (glossary or {}).values())):
+        problems.append(_LATAM_REGISTER)
     source_numbers = set(re.findall(r'\d+', original))
     if source_numbers - set(re.findall(r'\d+', translated)):
         problems.append('Comprueba los números del original.')
@@ -546,7 +555,8 @@ class Work:
             if source == 'en' and options['target'] == 'es':
                 own_terms = {term.casefold() for term in matching}
                 contextual = contextual_english_glossary(original, nearby_english)
-                matching.update({term: value for term, value in contextual.items() if term.casefold() not in own_terms})
+                matching.update({term: value for term, value in contextual.items()
+                                 if not any(own in term.casefold() for own in own_terms)})
             if source == 'ja' and options['target'] == 'es':
                 from .translation import japanese_glossary_terms
                 matching = japanese_glossary_terms(model_source, matching, neighbors, characters)
@@ -579,7 +589,12 @@ class Work:
                         and model.backend != 'marian'):
                     try:
                         inferences += 1
-                        alternate = model.translate(model_source, source, options['target'], cast, matching, **character_options)
+                        retry_context = cast
+                        if _LATAM_REGISTER in problems:
+                            retry_context = [*cast, 'Latin American dialogue. Address a group as ustedes with '
+                                             'third-person plural verbs. Keep the original meaning.']
+                        alternate = model.translate(model_source, source, options['target'], retry_context, matching,
+                                                    **character_options)
                         region['alternative'] = alternate
                         alternative_flags, alternative_evidence = model_review(original, alternate, matching, model, options['target'])
                         if source == 'ja' and options['target'] == 'es':

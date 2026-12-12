@@ -693,6 +693,26 @@ def _neighbors(first: _Line, second: _Line, gray: np.ndarray) -> bool:
     return float(np.mean(bridge > 200)) >= 0.8
 
 
+def _diagram_groups(group):
+    """Keep labels and formulas at their coordinates instead of wrapping them into prose."""
+    if len(group) < 2 or group[0].vertical or not any(re.search(r'[A-Za-z]{2}', line.text) for line in group):
+        return [group]
+    numeric = [bool(re.fullmatch(r'[\d\s.,+×÷=*/()−-]+', line.text) and re.search(r'\d', line.text))
+               for line in group]
+    if not any(is_number and len(re.findall(r'\d+', line.text)) >= 3
+               for is_number, line in zip(numeric, group, strict=True)):
+        return [group]
+    for index, line in enumerate(group[:-1]):
+        if numeric[index + 1] and re.fullmatch(r'[Oo0○]{3,}', line.text.strip()):
+            numeric[index] = True
+    groups = []
+    for index, line in enumerate(group):
+        if index == 0 or numeric[index] != numeric[index - 1]:
+            groups.append([])
+        groups[-1].append(line)
+    return groups
+
+
 def _group_lines(lines: list[_Line], gray: np.ndarray) -> list[list[_Line]]:
     remaining = list(lines)
     groups = []
@@ -710,7 +730,7 @@ def _group_lines(lines: list[_Line], gray: np.ndarray) -> list[list[_Line]]:
             group.sort(key=lambda item: (-item.box[2], item.box[1]))
         else:
             group.sort(key=lambda item: (item.box[1], item.box[0]))
-        groups.append(group)
+        groups.extend(_diagram_groups(group))
     return groups
 
 
@@ -1428,6 +1448,42 @@ def _merge_effect_readings(regions, proposals, trace):
             if region["id"] not in consumed or region["id"] in combined]
 
 
+def _reread_english_line(image, group, recognize, checkpoint=None):
+    """Recheck one weak horizontal line in an otherwise legible English group."""
+    if not 2 <= len(group) <= 8 or any(
+            line.vertical or line.style is not None or line.confidence is None
+            or not re.fullmatch(r"[ -~‘’“”…–—]+", line.text) for line in group):
+        return None
+    weak = [i for i, line in enumerate(group) if line.confidence < .70]
+    if len(weak) != 1 or not any(line.confidence >= .92 and len(re.findall(r"[A-Za-z]{2,}", line.text)) >= 2
+                                 for line in group):
+        return None
+    index = weak[0]
+    line = group[index]
+    x0, y0, x1, y1 = line.box
+    height, width = y1 - y0, x1 - x0
+    if not (18 <= height <= 180 and 1.5 * height <= width <= 1400) or re.search(r"\d", line.text):
+        return None
+    readings = []
+    for trim in (0, round(.10 * height)):
+        if checkpoint:
+            checkpoint()
+        with image.crop((x0, y0 + trim, x1, y1 - trim)) as crop:
+            pixels = cv2.cvtColor(np.asarray(crop.convert("RGB")), cv2.COLOR_RGB2BGR)
+        text, confidence = recognize(pixels)
+        text = text.strip()
+        if (confidence < .93 or not re.fullmatch(r"[A-Za-z ,.'’!?…-]+", text)
+                or len(re.findall(r"[A-Za-z]", text)) < 4 or not .5 <= len(text) / len(line.text) <= 2):
+            return None
+        readings.append((text, confidence))
+    if readings[0][0] != readings[1][0]:
+        return None
+    amended = [item.text for item in group]
+    amended[index] = readings[0][0]
+    scores = [item.confidence for item in group if item is not line] + [score for _, score in readings]
+    return "\n".join(amended), round(float(min(scores)), 4), index
+
+
 def detect_regions(image: Image.Image, reading_order: str, source_language: str = "auto", *,
                    secondary_ocr: bool = False, hybrid: bool = False, trace: dict | None = None,
                    checkpoint=None) -> list[dict]:
@@ -1474,13 +1530,14 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
     from .sfx_ocr import (clipped_effect_candidate, corroborate_small_kana, recover_clipped_effect,
                           small_kana_candidate)
 
-    def recognize_isolated_effect(pixels):
+    def recognize_crop(pixels):
         with _OCR_LOCK:
             _, text, confidence = _ocr_engine()(pixels, use_det=False, use_cls=False, use_rec=True)
         return (text[0], confidence[0]) if text and confidence else ("", 0.0)
 
     regions = []
     clipped_budget = 3 if japanese and hybrid else 0
+    english_budget = 3 if hybrid else 0
     for index, group in enumerate(groups, 1):
         scores = [line.confidence for line in group if line.confidence is not None]
         flags = []
@@ -1530,6 +1587,18 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             "panel_id": panel,
             "flags": flags,
         }
+        if (english_budget and language == "en" and not ruby_lines and kind in ("dialogue", "narration", "unknown")
+                and scores and min(scores) < .70 and len(group) >= 2):
+            english_budget -= 1
+            reread = _reread_english_line(image, group, recognize_crop, checkpoint)
+            if reread:
+                updated, confidence, position = reread
+                region.update(original=updated, confidence=confidence,
+                              ocr_recovery={"code": "horizontal_line", "corroborating_views": 2, "line": position},
+                              flags=[flag for flag in flags if flag != "OCR con confianza baja"])
+                if trace is not None:
+                    trace["passes"].append({"source": "línea horizontal", "box": list(group[position].box),
+                                            "detections": 1})
         if ruby_lines:
             region["furigana"] = [{"base": line.text, "reading": ruby.text, "box": list(ruby.box),
                                    "base_box": list(line.box), "relation": relation,
@@ -1544,7 +1613,7 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
         candidate = small_kana_candidate(region) if clipped_budget and not ruby_lines else None
         if candidate:
             clipped_budget -= 1
-            corrected = corroborate_small_kana(image, region, candidate, recognize_isolated_effect, checkpoint=checkpoint)
+            corrected = corroborate_small_kana(image, region, candidate, recognize_crop, checkpoint=checkpoint)
             if corrected is not None:
                 confidence, polygon = corrected
                 updated_box = _box_for(np.asarray(polygon), *image.size)
@@ -1562,7 +1631,7 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             clipped_budget -= 1
             members = {id(line) for line in group}
             nearby = [line.box for line in lines if id(line) not in members]
-            recovered = recover_clipped_effect(image, region, recognize_isolated_effect,
+            recovered = recover_clipped_effect(image, region, recognize_crop,
                                               neighbors=nearby, checkpoint=checkpoint)
             if recovered is not None:
                 written, confidence, fragments, polarity = recovered
@@ -1591,7 +1660,7 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
     if japanese and hybrid:
         from .sfx_staggered import recover_staggered_effects
 
-        recovered = recover_staggered_effects(image, regions, recognize_isolated_effect, checkpoint=checkpoint)
+        recovered = recover_staggered_effects(image, regions, recognize_crop, checkpoint=checkpoint)
         regions = _merge_effect_readings(regions, recovered, trace)
     if secondary_ocr:
         _windows_ocr(image, regions)
@@ -1885,6 +1954,14 @@ def _glyph_patch(image: Image.Image, box: Box, polygon: list | None, repair=None
     allowed = cv2.dilate(glyph_area, kernel)
     ring = array[allowed == 0]
     background = _uniform_color(ring)
+    if automatic and polygon and white_islands and not mask_margin:
+        from .glyph_segmentation import highlighted_ink
+
+        highlighted = highlighted_ink(array, glyph_area)
+        if highlighted is not None:
+            cleaned, mask, brightness = highlighted
+            detail["method"] = "highlighted_line"
+            return outer, Image.fromarray(cleaned), Image.fromarray(mask), brightness
     if automatic and polygon and (background is None or flat_balloon or artistic):
         from .glyph_segmentation import flat_ink
 
@@ -1971,8 +2048,15 @@ def _layout_box(image: Image.Image, box: Box, neighbors: list[Box]) -> Box:
         pixels = np.asarray(image.crop(bounds).convert("L"))
         ring = np.ones(pixels.shape, dtype=np.bool_)
         ring[box[1] - bounds[1]:box[3] - bounds[1], box[0] - bounds[0]:box[2] - bounds[0]] = False
-        if ring.any() and float(np.mean(pixels[ring] >= brightness - 18)) >= 0.97:
-            return bounds
+        if not ring.any() or float(np.mean(pixels[ring] >= brightness - 18)) < .97:
+            continue
+        # A mostly blank margin can still cross a thin outline or a face.
+        marks = ring & (pixels < brightness - 60)
+        if np.count_nonzero(marks) >= 10:
+            _, _, components, _ = cv2.connectedComponentsWithStats(marks.astype(np.uint8))
+            if any(component[cv2.CC_STAT_AREA] >= 10 for component in components[1:]):
+                continue
+        return bounds
     return box
 
 
@@ -2266,7 +2350,8 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
     maximum = min(160, max(12, round(min(width, height) * 0.45)))
     minimum = min(maximum, max(12, min(24, round(min(image_size) * 0.01))))
     italic = bool(region.get("italic"))
-    path = _select_font(text, target_language, str(region.get("font_path") or ""), comic=kind == "dialogue", italic=italic)
+    path = _select_font(text, target_language, str(region.get("font_path") or ""),
+                        comic=kind in ("dialogue", "narration"), italic=italic)
     shear = italic and Path(path).name != "ComicNeue-BoldItalic.ttf"
     probe = "".join(dict.fromkeys(ch for ch in text if not ch.isspace()))
     draw = ImageDraw.Draw(Image.new("L", (1, 1)))
@@ -2374,7 +2459,11 @@ def _typeset(text: str, bounds: Box, region: dict, image_size: tuple[int, int], 
     auto_minimum = min(maximum, max(11, round(max(image_size) * 0.005)))
     sizes = [requested_size] if 6 <= requested_size <= 320 else range(maximum, auto_minimum - 1, -1)
     italic = bool(region.get("italic"))
-    path = _select_font(text, target_language, str(region.get("font_path") or ""), comic=region.get("kind") == "dialogue", italic=italic)
+    # An open balloon can be classified as artwork when its border crosses the OCR margin.
+    prose = (region.get("kind") in ("dialogue", "narration", "unknown")
+             or (region.get("kind") == "art_text" and not region.get("detected_style")
+                 and len(region.get("glyph_boxes") or ()) >= 2 and len(text.split()) >= 4))
+    path = _select_font(text, target_language, str(region.get("font_path") or ""), comic=prose, italic=italic)
     draw = ImageDraw.Draw(Image.new("L", (1, 1)))
     for size in sizes:
         font = _font(size, path)
@@ -2715,6 +2804,8 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         mask_margin = region.get("mask_margin", 0)
         mask_margin = max(-3, min(mask_margin, 4)) if isinstance(mask_margin, int) else 0
         artistic = space is None and region.get("kind") in ("sfx", "art_text")
+        plain_text = (automatic and not artistic and region.get("background") == "uniform_light"
+                      and region.get("language") == "en" and len(glyphs) >= 2)
         original_text = str(region.get("original", ""))
         confidence = region.get("confidence") or 0
         white_islands = (region.get("language") == "ja" and region.get("vertical") and region.get("kind") != "sfx"
@@ -2731,7 +2822,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                 break
             try:
                 patch = _glyph_patch(image, line, polygons[j] if j < len(polygons) else None, repair,
-                                     flat_balloon=space is not None, artistic=artistic, mask_margin=mask_margin,
+                                     flat_balloon=space is not None or plain_text, artistic=artistic, mask_margin=mask_margin,
                                      white_islands=white_islands, mask_fallback=suggest_complex_mask if repair else None,
                                      automatic=automatic, detail=fragment)
             except ReconstructionDeferred:
@@ -2821,7 +2912,8 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                                     "recovered": bool(region.get("ocr_recovery") or reflow or any(
                                         step["stage"] == "residual" and step["reason"] == "accepted"
                                         for step in outcome["attempts"]) or (automatic and any(
-                                        step.get("method") in ("flat_components", "colour_ramp", "outline", "contrast", "ctd")
+                                        step.get("method") in ("flat_components", "colour_ramp", "outline", "contrast",
+                                                               "ctd", "highlighted_line")
                                         for step in outcome["attempts"] if step["stage"] == "mask")))})
         painted.append(footprint)
     if lama is not None:

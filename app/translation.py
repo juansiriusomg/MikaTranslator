@@ -236,13 +236,15 @@ def contextual_english_glossary(original, source_context=()):
     nearby = set(match.casefold() for line in source_context for match in _STATISTICS_CUES.findall(line))
     enumerated = re.search(r"\b(?:mean|median|mode)\s*(?:,\s*(?:and\s+)?|and\s+)(?:mean|median|mode)\b",
                            original, re.I)
-    standalone = re.fullmatch(r"(?:MD\s+)?(?:median|modes?)\s*[.!?]?", original, re.I)
+    standalone = re.fullmatch(r"(?:(M|MD|SD|IQR)\s+)?((?i:median|modes?))\s*[.!?]?", original)
     statistical = (len(local) >= 2 or enumerated
-                   or (len(nearby) >= 3 and (local or standalone or re.search(r"\bmultiple modes\b", original, re.I))))
+                   or (len(nearby) >= 3 and (local or standalone or re.search(r"\bmultiple\s+modes\b", original, re.I))))
     if statistical and not re.search(r"\b(?:airplane|camera|game|safe|silent|dark)\s+mode\b", original, re.I):
         choices.update(mode="moda", modes="modas")
     if statistical and not re.search(r"\b(?:road median|median strip|central reservation)\b", original, re.I):
         choices["median"] = "mediana"
+    if standalone and standalone[1] and standalone[2].casefold() in choices:
+        return {original: original.replace(standalone[2], choices[standalone[2].casefold()])}
     pattern = re.compile(r"\b(?:" + "|".join(map(re.escape, choices)) + r")\b", re.I)
     return {match[0]: choices[match[0].casefold()] for match in pattern.finditer(original)}
 

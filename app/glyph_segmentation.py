@@ -6,6 +6,85 @@ import cv2
 import numpy as np
 
 
+def highlighted_ink(array: np.ndarray, support: np.ndarray):
+    """Separate an isolated, gray highlighted line from its white surroundings."""
+    height, width = support.shape
+    if width < 2 * height or height < 18:
+        return None
+    gray = cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
+    covered = support != 0
+    histogram = np.bincount(gray[covered], minlength=256)
+    tone = int(np.argmax(histogram[145:220])) + 145
+    if histogram[tone] < .065 * np.count_nonzero(covered):
+        return None
+    shade = (np.abs(gray.astype(np.int16) - tone) <= 6) & (np.ptp(array, axis=2) <= 6)
+    rows = np.flatnonzero(np.mean(shade & covered, axis=1) > .30)
+    if len(rows) < 3:
+        return None
+    # A neighboring line can overlap this OCR rectangle. Trim only the interfering stripe.
+    if rows[-1] < .28 * height or rows[0] > .72 * height:
+        adjacent = np.zeros_like(covered)
+        if rows[-1] < .28 * height:
+            adjacent[:rows[-1] + 1] = True
+        else:
+            adjacent[rows[0]:] = True
+        # Ignore the gray background, while retaining a descender touching its edge.
+        paper_view = array.copy()
+        paper_view[adjacent & (gray >= tone - 40)] = 255
+        return flat_ink(paper_view, support)
+
+    columns = np.flatnonzero(np.mean(shade & covered, axis=0) > .16)
+    if not len(columns):
+        return None
+    x0, x1 = int(columns[0]), int(columns[-1]) + 1
+    y0, y1 = int(rows[0]), int(rows[-1]) + 1
+    thickness = y1 - y0
+    if (x1 - x0 < 2.3 * thickness or thickness < .46 * height
+            or min(x0, y0, width - x1, height - y1) < 3):
+        return None
+    band = np.zeros_like(support)
+    band[y0:y1, x0:x1] = 255
+    strip = band > 0
+    if (not covered[strip].all() or np.mean(shade[strip]) < .55
+            or np.max(gray[strip]) > tone + 10 or np.max(np.ptp(array[strip], axis=1)) > 10):
+        return None
+    surround = cv2.dilate(band, np.ones((7, 7), np.uint8)) > band
+    if np.mean(gray[surround] >= 242) < .94:
+        return None
+    paper = np.median(array[surround], axis=0).astype(np.uint8)
+    if np.ptp(paper) > 6:
+        return None
+
+    # Require independent, aligned glyphs and reject any stroke crossing the band.
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((gray < tone - 10).astype(np.uint8))
+    inside = np.bincount(labels[strip], minlength=len(stats))
+    # A descender from the previous text line can barely graze the highlight.
+    interior = np.bincount(labels[y0 + 1:y1 - 1, x0:x1].ravel(), minlength=len(stats))
+    members = np.flatnonzero((inside >= 4) & (interior > 0))
+    members = members[members != 0]
+    shapes = stats[members]
+    letters = shapes[shapes[:, 3] >= .27 * thickness]
+    if (len(letters) < 3 or np.max(letters[:, 2]) > 1.6 * thickness
+            or np.ptp(letters[:, 1]) > .25 * thickness or np.max(letters[:, 3]) > .82 * thickness
+            or np.min(letters[:, 1]) <= y0 or np.max(letters[:, 1] + letters[:, 3]) >= y1):
+        return None
+    overhang = np.isin(labels, members) & ~strip
+    if np.count_nonzero(overhang) > 2 or np.any(overhang & ~covered):
+        return None
+    strip |= overhang
+    strip[(labels > 0) & ((inside[labels] < 4) | (interior[labels] == 0))] = False
+    # A period can sit just beyond the right edge of the highlight.
+    baseline = int(np.median(letters[:, 1] + letters[:, 3]))
+    for index, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        if (x1 <= x <= x1 + .2 * thickness and abs(y + h - baseline) <= .1 * thickness
+                and max(w, h) <= .20 * thickness and area >= 3):
+            dot = cv2.dilate((labels == index).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+            strip |= dot & covered & (gray < 250)
+    cleaned = array.copy()
+    cleaned[strip] = paper
+    return cleaned, strip.astype(np.uint8) * 255, int(np.median(paper))
+
+
 def flat_ink(array: np.ndarray, support: np.ndarray, margin: int = 0):
     """Recover connected glyphs while rejecting traces that cross the polygon."""
     covered = support != 0
