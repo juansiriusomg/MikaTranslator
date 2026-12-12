@@ -1,4 +1,4 @@
-"""Lightweight, local geometry for a second pass over Japanese artwork."""
+"""Lightweight, local geometry for a second pass over comic artwork."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -85,7 +85,7 @@ def _chains(boxes, vertical):
             yield tuple(chain), (90 - angle if vertical else angle)
 
 
-def art_candidates(image: Image.Image, *, exclude=(), limit=12) -> list[ArtCandidate]:
+def art_candidates(image: Image.Image, *, exclude=(), limit=12, latin=False) -> list[ArtCandidate]:
     """Find compact, high-contrast glyph sequences that can lie outside enclosures."""
     sample = image.convert("L")
     sample.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
@@ -106,7 +106,9 @@ def art_candidates(image: Image.Image, *, exclude=(), limit=12) -> list[ArtCandi
         relative = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT if light else cv2.MORPH_BLACKHAT, kernel)
         contrast = gray >= 206 if light else gray <= 99
         mask = (contrast & (relative >= 34)).astype(np.uint8)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        # Closing joins disconnected kana strokes, but also merges adjacent Latin letters.
+        if not latin:
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
         _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
         pieces = []
         for x, y, w, h, pixels in stats[1:]:
@@ -122,9 +124,18 @@ def art_candidates(image: Image.Image, *, exclude=(), limit=12) -> list[ArtCandi
         # Dense backgrounds mix too many unconnected details for a geometric reading.
         if len(pieces) > 260:
             continue
-        for vertical in (False, True):
+        for vertical in ((False,) if latin else (False, True)):
             for fragments, angle in _chains(pieces, vertical):
-                box = to_page(_bounds(fragments))
+                bounds = _bounds(fragments)
+                if latin:
+                    if len(fragments) < 4 or abs(angle) > 18:
+                        continue
+                    # Spaces between strokes can form an inverted row. Reject those before
+                    # overlap suppression so they cannot hide the actual glyphs.
+                    x, y, right, bottom = bounds
+                    if contrast[y:bottom, x:right].mean() > .60:
+                        continue
+                box = to_page(bounds)
                 candidates.append(ArtCandidate(box, tuple(to_page(item) for item in fragments), light, angle))
     selected = []
     for candidate in sorted(candidates, key=lambda item: (-len(item.fragments), not item.light_ink, item.box[1], item.box[0])):

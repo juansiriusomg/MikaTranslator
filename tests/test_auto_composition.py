@@ -9,7 +9,8 @@ from PIL import Image, ImageChops, ImageDraw
 from app import imaging
 from app.store import Store
 from app.translation import contextual_english_glossary, strip_response_labels
-from app.worker import ResourcePause, Work, _invariant_measurements
+from app.worker import (ResourcePause, Work, _invariant_measurements, _measurement_language,
+                        _page_language, _separate_fractional_tail, _weak_english_mark)
 from tests.composition_fixtures import composition_cases
 
 
@@ -173,13 +174,57 @@ class AutomaticCompositionTests(unittest.TestCase):
         self.assertTrue(_invariant_measurements("00\nQ"))
         self.assertTrue(_invariant_measurements("0\n0\n日"))
         self.assertTrue(_invariant_measurements("-12,5 kg"))
+        self.assertTrue(_invariant_measurements("180 190 200"))
+        self.assertTrue(_invariant_measurements("(2 + 3 + 4)"))
+        self.assertTrue(_invariant_measurements("x=2\nY=23"))
+        self.assertFalse(_invariant_measurements("x=2\nSubtotal=23\nA handwritten note"))
+        self.assertTrue(_invariant_measurements("0\n:"))
+        self.assertTrue(_invariant_measurements("0\n日", "en"))
+        self.assertFalse(_invariant_measurements("0\n日", "ja"))
         self.assertFalse(_invariant_measurements("Give me 12 apples"))
         self.assertFalse(_invariant_measurements("日"))
         self.assertFalse(_invariant_measurements("12人"))
 
+    def test_weak_marks_use_page_evidence_and_respect_explicit_readings(self):
+        phrase = {'original': 'Should we stay?', 'language': 'en', 'confidence': .99}
+        mark = {'original': '0\n日', 'language': 'ja', 'confidence': .58}
+        page = [phrase, phrase, phrase, mark]
+        language = _page_language(page, {'source': 'auto'})
+        self.assertEqual(_measurement_language(mark, language), 'en')
+        self.assertEqual(_measurement_language(mark, _page_language(page, {'source': 'ja'})), 'ja')
+        self.assertEqual(_measurement_language(mark | {'confidence': .95}, language), 'ja')
+        letter = {'original': 'D', 'confidence': .46}
+        self.assertTrue(_weak_english_mark(letter, language))
+        self.assertFalse(_weak_english_mark(letter | {'ocr_candidate': 'D'}, language))
+        self.assertFalse(_weak_english_mark(letter | {'raw_ocr': 'P'}, language))
+
+    def test_pdf_layer_only_corrects_matching_word_boundaries(self):
+        self.assertEqual(imaging._aligned_pdf_reading('We sho uld go!', 'We should go'), 'We should go!')
+        self.assertEqual(imaging._aligned_pdf_reading('calledHOMEto', 'called HOME to'), 'called HOME to')
+        for mismatch in ('I will leave', 'We should go 2', 'We should\ngo', ''):
+            self.assertEqual(imaging._aligned_pdf_reading('We sho uld go!', mismatch), 'We sho uld go!')
+
+    def test_detached_measurement_remains_in_its_own_ink_and_does_not_swallow_dialogue(self):
+        boxes = [[20,10,160,44],[52,40,112,76]]
+        region = {'id':'r1','language':'en','original':'That comes to\n35.69','box':[20,10,160,76],
+                  'glyph_boxes':boxes,'polygons':[polygon(box) for box in boxes]}
+        detection = {'groups': [{'region_id': 'r1', 'detection_ids': ['d1', 'd2'], 'box': region['box']}]}
+        prose, measurement = _separate_fractional_tail([region | {'ocr_candidate': 'other reading'}], detection)
+        self.assertEqual([group['detection_ids'] for group in detection['groups']], [['d1'], ['d2']])
+        self.assertEqual(detection['groups'][1]['region_id'], measurement['id'])
+        self.assertNotIn('ocr_candidate', measurement)
+        self.assertEqual(prose['original'], 'That comes to')
+        self.assertEqual(measurement['original'], '35.69')
+        self.assertEqual(prose['box'][3], measurement['box'][1])
+        self.assertTrue(_invariant_measurements(measurement['original']))
+        dialogue = region | {'original':'That weighs\n70 grams!'}
+        self.assertEqual(_separate_fractional_tail([dialogue], {}), [dialogue])
+
     def test_labels_are_removed_without_erasing_literal_dialogue(self):
         self.assertEqual(strip_response_labels("[Texto de origen]\nHola.", "Hello."), "Hola.")
         self.assertEqual(strip_response_labels("[Texto de origen]", "Hello."), "")
+        self.assertEqual(strip_response_labels("[Texto de origen] PUBLISHER 0O", "PUBLISHER 0O"),
+                         "PUBLISHER 0O")
         self.assertEqual(strip_response_labels("[Texto de origen]", "Ella escribió [Texto de origen]"),
                          "[Texto de origen]")
 
@@ -196,6 +241,9 @@ class AutomaticCompositionTests(unittest.TestCase):
         self.assertEqual(contextual_english_glossary('The mode is the most frequent value in the dataset.'),
                          {'mode':'moda'})
         self.assertNotIn('mode',contextual_english_glossary('Switch the camera mode.', ['Our dataset lists frequencies.']))
+        self.assertNotIn('mode',contextual_english_glossary('What does stealth mode mean?'))
+        self.assertEqual(contextual_english_glossary('Apply mean, median and mode to the results.'),
+                         {'median':'mediana','mode':'moda'})
         self.assertEqual(contextual_english_glossary('MEDIAN', ['The data show a frequency distribution.']),
                          {'MEDIAN':'mediana'})
         self.assertNotIn('median',contextual_english_glossary('The road median divides the lanes.',

@@ -224,7 +224,7 @@ def _name_evidence(names: tuple[_JapaneseName, ...]) -> tuple[list[dict], list[s
 
 _STATISTICS_CUES = re.compile(
     r"\b(?:data(?:\s*set)?|distributions?|frequenc(?:y|ies)|frequent(?:ly)?|"
-    r"percentiles?|histograms?|quantiles?|observations?|arithmetic mean|standard deviation)\b", re.I
+    r"percentiles?|histograms?|quantiles?|observations?|arithmetic mean|standard deviation|central tendency)\b", re.I
 )
 
 
@@ -234,11 +234,14 @@ def contextual_english_glossary(original, source_context=()):
                "standard deviation": "desviación estándar"}
     local = set(match.casefold() for match in _STATISTICS_CUES.findall(original))
     nearby = set(match.casefold() for line in source_context for match in _STATISTICS_CUES.findall(line))
-    if (len(local) >= 2 or (local and len(local | nearby) >= 3)) and not re.search(
-            r"\b(?:airplane|camera|game|safe|silent|dark)\s+mode\b", original, re.I):
-        choices["mode"] = "moda"
-    if ((len(local) >= 2 or len(nearby) >= 3)
-            and not re.search(r"\b(?:road median|median strip|central reservation)\b", original, re.I)):
+    enumerated = re.search(r"\b(?:mean|median|mode)\s*(?:,\s*(?:and\s+)?|and\s+)(?:mean|median|mode)\b",
+                           original, re.I)
+    standalone = re.fullmatch(r"(?:MD\s+)?(?:median|modes?)\s*[.!?]?", original, re.I)
+    statistical = (len(local) >= 2 or enumerated
+                   or (len(nearby) >= 3 and (local or standalone or re.search(r"\bmultiple modes\b", original, re.I))))
+    if statistical and not re.search(r"\b(?:airplane|camera|game|safe|silent|dark)\s+mode\b", original, re.I):
+        choices.update(mode="moda", modes="modas")
+    if statistical and not re.search(r"\b(?:road median|median strip|central reservation)\b", original, re.I):
         choices["median"] = "mediana"
     pattern = re.compile(r"\b(?:" + "|".join(map(re.escape, choices)) + r")\b", re.I)
     return {match[0]: choices[match[0].casefold()] for match in pattern.finditer(original)}
@@ -251,10 +254,13 @@ _PROMPT_LABEL = re.compile(
 
 
 def strip_response_labels(text, original):
-    """Discard standalone prompt labels absent from the original dialogue."""
+    """Discard unrequested prompt labels from the text supplied to the reader."""
     present = original.casefold()
-    return "\n".join(line for line in text.splitlines()
-                     if not _PROMPT_LABEL.fullmatch(line.strip()) or line.strip().casefold() in present).strip()
+    cleaned = _PROMPT_LABEL.sub(
+        lambda match: match.group() if match.group().casefold() in present else "",
+        text,
+    )
+    return "\n".join(line.strip() for line in cleaned.splitlines() if line.strip())
 
 
 def _restore_japanese_names(translation: str, names: tuple[_JapaneseName, ...]) -> str:

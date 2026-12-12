@@ -78,21 +78,111 @@ _MEASUREMENT = re.compile(
 )
 
 
-def _invariant_measurements(text):
+_NUMERIC_LAYOUT = re.compile(r'[\d\s.,:+−*×÷=/%()\[\]–-]+')
+_EQUATION_ROW = re.compile(r'[A-Za-z]{1,8}\s*=\s*[+−-]?\d[\d.,&+\s*/−-]*')
+
+
+def _invariant_measurements(text, source_language='auto'):
+    if not any(character.isdecimal() for character in text):
+        return False
+    if _NUMERIC_LAYOUT.fullmatch(text):
+        return True
     values = text.strip().splitlines()
+    formula_count = sum(bool(_EQUATION_ROW.fullmatch(value.strip())) for value in values)
+    if formula_count >= 2:
+        # A short OCR fragment between numeric cells may belong to a different column.
+        # Keep mixed cells fixed, but let complete sentences through for translation.
+        return all(_EQUATION_ROW.fullmatch(value.strip()) or re.fullmatch(r'[A-Za-z]*\d+\w*', value.strip())
+                   or re.fullmatch(r'[A-Za-z]{1,8}\s*=\s*\d+[A-Za-z]+', value.strip()) for value in values)
     measurements = [bool(_MEASUREMENT.fullmatch(value.strip())) for value in values]
     if not any(measurements):
         return False
-    multiple_values = sum(measurements) >= 2
+    isolated_marks = source_language == 'en' or sum(measurements) >= 2
     return all(numeric or re.fullmatch(r'[A-Z]', value.strip(), re.ASCII)
-               or (multiple_values and len(value.strip()) == 1 and value.strip().isalpha())
+               or (isolated_marks and len(value.strip()) == 1)
                for numeric, value in zip(measurements, values, strict=True))
+
+
+def _measurement_language(region, page_language):
+    confidence = region.get('confidence')
+    if page_language == 'en' and isinstance(confidence, (float, int)) and confidence < .7:
+        return 'en'
+    return region.get('language') or page_language
+
+
+def _page_language(regions, options):
+    source = options.get('source', 'auto')
+    if source != 'auto':
+        return source
+    confirmed = [r.get('language') for r in regions if len(r.get('original', '').split()) >= 3
+                 and (r.get('confidence') or 0) >= .80]
+    if len(confirmed) >= 3 and confirmed.count('en') >= .75 * len(confirmed):
+        return 'en'
+    return source
+
+
+def _separate_fractional_tail(regions, detection):
+    """Keep a detached decimal line in its original position and ink."""
+    separated = []
+    groups = {group['region_id']: group for group in detection.get('groups', [])}
+    for region in regions:
+        raw = region.get('original', '')
+        lines = raw.splitlines()
+        boxes = region.get('glyph_boxes', [])
+        polygons = region.get('polygons', [])
+        if not (region.get('language') == 'en' and not region.get('vertical') and not region.get('manual')
+                and len(lines) == len(boxes) == len(polygons) >= 2
+                and polygons[-2] and polygons[-1]
+                and re.search(r'\d[.,]\d', lines[-1]) and _MEASUREMENT.fullmatch(lines[-1].strip())
+                and any(re.search(r'[A-Za-z]{2,}', line) for line in lines[:-1])):
+            separated.append(region)
+            continue
+        body_box, amount_box = boxes[-2:]
+        if body_box[1] >= amount_box[1] or body_box[3] >= amount_box[3]:
+            separated.append(region)
+            continue
+        edge = (body_box[3] + amount_box[1]) // 2 if amount_box[1] < body_box[3] else amount_box[1]
+        body_boxes = [*boxes[:-2], [*body_box[:3], min(body_box[3], edge)]]
+        amount_box = [amount_box[0], edge, *amount_box[2:]]
+        body_polygons = [*polygons[:-2], [[x, min(y, edge)] for x, y in polygons[-2]]]
+        amount_polygon = [[x, max(y, edge)] for x, y in polygons[-1]]
+        paragraph = '\n'.join(lines[:-1])
+        body_bounds = [min(box[0] for box in body_boxes), min(box[1] for box in body_boxes),
+                       max(box[2] for box in body_boxes), max(box[3] for box in body_boxes)]
+        metadata = {key: value for key, value in region.items() if key not in
+                    ('ocr_candidate', 'ocr_candidate_engine', 'ocr_first_pass', 'ocr_secondary_status')}
+        readings = region.get('raw_ocr', raw).splitlines()
+        if len(readings) != len(lines):
+            readings = lines
+        separated.append(metadata | {'original': paragraph, 'raw_ocr': '\n'.join(readings[:-1]), 'box': body_bounds,
+                                     'glyph_boxes': body_boxes, 'polygons': body_polygons})
+        amount = lines[-1].strip()
+        amount_id = f"{region['id']}-amount"
+        separated.append(metadata | {'id': amount_id, 'original': amount, 'raw_ocr': readings[-1],
+                                     'box': amount_box, 'glyph_boxes': [amount_box], 'polygons': [amount_polygon]})
+        group = groups.get(region['id'])
+        if group and len(group.get('detection_ids', [])) == len(lines):
+            ids = group['detection_ids']
+            group.update(box=body_bounds, detection_ids=ids[:-1])
+            detection['groups'].append(group | {'region_id': amount_id, 'box': amount_box, 'detection_ids': ids[-1:]})
+    return separated
+
+
+def _weak_english_mark(region, page_language):
+    original = region.get('original', '').strip()
+    confidence = region.get('confidence')
+    return (page_language == 'en' and isinstance(confidence, (float, int)) and confidence < .60
+            and bool(re.fullmatch(r'[B-HJ-Zb-hj-z]', original))
+            and region.get('raw_ocr', original) == original
+            and (region.get('ocr_candidate') or '').strip().casefold() != original.casefold()
+            and not region.get('manual') and not region.get('manual_translation')
+            and 'request_alternative' not in region)
 
 
 def _same_visibility(original, translation):
     before = ' '.join(original.casefold().split()).strip(' .!?…')
     after = ' '.join(translation.casefold().split()).strip(' .!?…')
-    return bool(before) and before == after
+    return bool(before) and (before == after or len(before) == 1 and after == f'[{before}]')
 
 
 def review_flags(original, translated, glossary=None):
@@ -315,6 +405,10 @@ class Work:
             regions = imaging.detect_regions(original, options['direction'], options['source'],
                                              secondary_ocr=options.get('secondary_ocr', False),
                                              hybrid=hybrid, trace=detection, checkpoint=self.check if hybrid else None)
+            if hybrid:
+                regions = _separate_fractional_tail(regions, detection)
+                if self.path.suffix.lower() == '.pdf':
+                    detection['pdf_spacing'] = imaging.refine_pdf_spacing(self.path, page['ref'], original.size, regions)
         except (Interrupted, SourceChanged):
             raise
         except Exception as exc:
@@ -348,6 +442,8 @@ class Work:
             return
         glossary = self.store.glossary(self.identifier)
         context = self.context(page, options, glossary)
+        page_language = _page_language(page['regions'], options)
+        nearby_english = [text for number, _, text, _ in context if number == page['number']]
         notes = self.store.narrative_notes(self.identifier, page['number'])
         automatic_notes = []
         for entry in self.store.page_memory(self.identifier, page['number'] - 1):
@@ -373,7 +469,8 @@ class Work:
                 continue
             if excluded(region, options):
                 continue
-            if weak_art_ocr(region, options, glossary):
+            if (weak_art_ocr(region, options, glossary)
+                    or (_weak_english_mark(region, page_language) and original not in glossary)):
                 if not _retained_weak_ocr(region):
                     for key in ('initial_translation', 'translation', 'translated_from', 'translation_engine',
                                 'alternative', 'reviewer', 'name_evidence', 'model_draft', 'refresh_translation'):
@@ -381,7 +478,8 @@ class Work:
                     region['review'] = [_WEAK_ART_OCR_WARNING]
                     self.save(page, regions=page['regions'])
                 continue
-            if _invariant_measurements(original) and original not in glossary and 'request_alternative' not in region:
+            if (_invariant_measurements(original, _measurement_language(region, page_language)) and original not in glossary
+                    and 'request_alternative' not in region):
                 if region.get('translation_engine') != 'Medidas conservadas' or region.get('translation') != original:
                     region.update(translation=original, translated_from=original, translation_engine='Medidas conservadas',
                                   initial_translation=original, review=[])
@@ -447,10 +545,7 @@ class Work:
             matching = {term: target for term, target in glossary.items() if term.casefold() in original.casefold()}
             if source == 'en' and options['target'] == 'es':
                 own_terms = {term.casefold() for term in matching}
-                contextual = contextual_english_glossary(
-                    original, [text for number, rid, text, _ in context[start:end]
-                               if (number,rid) != current],
-                )
+                contextual = contextual_english_glossary(original, nearby_english)
                 matching.update({term: value for term, value in contextual.items() if term.casefold() not in own_terms})
             if source == 'ja' and options['target'] == 'es':
                 from .translation import japanese_glossary_terms
@@ -599,6 +694,7 @@ class Work:
                 return
             job = self.store.project(self.identifier)
             options = job['options']
+            page_language = _page_language(page['regions'], options)
             layers = []
             for region in page['regions']:
                 reason = ''
@@ -615,7 +711,8 @@ class Work:
                         clean = strip_response_labels(clean, original_text)
                     if not clean:
                         reason = 'model_scaffold'
-                    elif region.get('translation_engine') == 'Medidas conservadas' and clean == original_text.strip():
+                    elif (_invariant_measurements(original_text, _measurement_language(region, page_language))
+                          and region.get('translation_engine') != 'Glosario de la obra'):
                         reason = 'invariant_measurement'
                     elif _same_visibility(original_text, clean):
                         reason = 'translation_identity'

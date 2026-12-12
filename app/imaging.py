@@ -363,6 +363,64 @@ def _render_pdf(path: Path, ref: str, fit: tuple[int, int] | None = None, *, nat
                 return image
 
 
+def _aligned_pdf_reading(line, candidate):
+    """Restore word boundaries only when the PDF and raster agree on the characters."""
+    candidate = candidate.strip()
+    if not candidate or '\n' in candidate or '\r' in candidate:
+        return line
+    # The middle slice may omit punctuation below the baseline.
+    ending = '.,!?…'
+    core = line.rstrip(ending)
+    proposed = candidate.rstrip(ending)
+    if (len(core) >= 5 and re.search(r'[A-Za-z]', core)
+            and not re.search(r'\s[,.;!?]', proposed)
+            and ''.join(core.split()) == ''.join(proposed.split())):
+        return ' '.join(proposed.split()) + line[len(core):]
+    return line
+
+
+def refine_pdf_spacing(path, ref, size, regions):
+    """Use the visible OCR as an anchor. Ignore a missing, displaced or mismatched text layer."""
+    import pypdfium2 as pdfium
+
+    horizontal = [r for r in regions if r.get('language') == 'en' and not r.get('vertical')
+                  and not r.get('manual') and r.get('glyph_boxes') and r.get('original')]
+    if not horizontal:
+        return 0
+    changes = []
+    try:
+        with _PDF_LOCK, closing(pdfium.PdfDocument(path)) as document, closing(document[_ref_index(ref)]) as page:
+            width, height = page.get_size()
+            if page.get_rotation() or any(abs(value) > .01 for value in page.get_bbox()[:2]):
+                return 0
+            sx, sy = width / size[0], height / size[1]
+            if abs(sx - sy) > .01 * max(sx, sy):
+                return 0
+            with closing(page.get_textpage()) as text:
+                if not 0 < text.count_chars() <= 40_000:
+                    return 0
+                for region in horizontal:
+                    lines = region['original'].splitlines()
+                    boxes = region['glyph_boxes']
+                    if len(lines) != len(boxes):
+                        continue
+                    for index, (left, top, right, bottom) in enumerate(boxes):
+                        margin = (bottom - top) * .36
+                        candidate = text.get_text_bounded(left=left * sx, right=right * sx,
+                                                          bottom=height - (bottom - margin) * sy,
+                                                          top=height - (top + margin) * sy)
+                        lines[index] = _aligned_pdf_reading(lines[index], candidate)
+                    updated = '\n'.join(lines)
+                    if updated != region['original']:
+                        changes.append((region, updated))
+    except (pdfium.PdfiumError, OSError, ValueError, OverflowError):
+        return 0
+    for region, updated in changes:
+        region.setdefault('raw_ocr', region['original'])
+        region.update(original=updated, pdf_spacing=True)
+    return len(changes)
+
+
 def _read_page(path: Path, ref: str, fit: tuple[int, int] | None = None, *, native_scan: bool = True) -> Image.Image:
     path = Path(path)
     if path.is_dir():
@@ -863,6 +921,148 @@ def _original_ink_remains(original, output, box, *, dual_polarity=False, light_i
         return False
 
 
+def _check_supported_residual(region, source_language=""):
+    original = str(region.get("original") or "")
+    replacement = str(region.get("translation") or "")
+    original_key, replacement_key = (
+        re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()) for text in (original, replacement)
+    )
+    if not original_key or not replacement_key or original_key == replacement_key:
+        return False
+    language = region.get("language") or source_language
+    kind = region.get("kind")
+    if language == "en":
+        letters = re.findall(r"[A-Za-z]", original)
+        confidence = region.get("confidence") or 0
+        return (len(letters) >= 3 and len(letters) >= .60 * sum(letter.isalnum() for letter in original)
+                and (kind in ("dialogue", "narration") or confidence >= .86))
+    return len(_CJK_GLYPH.findall(original)) >= 3 and (region.get("confidence") or 0) >= .86
+
+
+@dataclass(frozen=True)
+class _SourceInk:
+    extent: Box
+    original: np.ndarray
+    background: np.ndarray
+    repair_mask: np.ndarray
+    labels: np.ndarray
+
+    def residual(self, rendered, lettering):
+        changed = np.max(np.abs(self.original.astype(np.int16) - rendered), axis=2) > 5
+        reference = self.labels.copy()
+        if lettering is not None and _box_overlaps(self.extent, lettering):
+            x, y = self.extent[:2]
+            left, top, right, bottom = lettering
+            reference[max(0, top - y):bottom - y, max(0, left - x):right - x] = 0
+        sizes = np.bincount(self.labels.ravel())
+        kept = np.bincount(reference[~changed], minlength=len(sizes))
+        leftover = (kept >= 8) & (kept >= .78 * sizes)
+        leftover[0] = False
+        pixels = leftover[reference] & ~changed
+        if np.count_nonzero(leftover) < 2 or np.count_nonzero(pixels) < max(18, .12 * np.count_nonzero(self.labels)):
+            return None
+        return pixels
+
+
+def _source_ink_reference(image, box, polygon, *, vertical=False, artistic=False):
+    from .glyph_segmentation import flat_ink, ramp_ink
+
+    if _area(box) > 180_000 or max(box[2] - box[0], box[3] - box[1]) > 768:
+        return None
+    crop = _glyph_crop(image, box, polygon, 6)
+    if crop is None:
+        return None
+    extent, array, support = crop
+    if array.ndim == 2:
+        array = cv2.cvtColor(array, cv2.COLOR_GRAY2RGB)
+    elif array.shape[2] == 4:
+        array = array[:, :, :3]
+    description = flat_ink(array, support)
+    if description is None and artistic:
+        description = ramp_ink(array, support)
+    if description is None:
+        return None
+    repaired, mask, _ = description
+    strong = (mask != 0) & (np.max(np.abs(array.astype(np.int16) - repaired), axis=2) >= 27)
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(strong.astype(np.uint8))
+    width, height = box[2] - box[0], box[3] - box[1]
+    parts = []
+    for index, (x, y, w, h, area) in enumerate(stats[1:], 1):
+        # A filled box, edge of the drawing or single long stroke supplies no glyph evidence.
+        cross, cross_size = (w, width) if vertical else (h, height)
+        if (min(w, h) >= 2 and max(3, .14 * cross_size) <= cross <= .90 * cross_size
+                and .16 <= w / h <= 3.6 and .12 <= area / (w * h) <= .90):
+            parts.append(index)
+    if len(parts) < 3:
+        return None
+    # Compare neighboring component centers along one reading axis. Curved artwork is
+    # allowed more variation, but a cluster of drawing details cannot establish a row.
+    axis = 0 if vertical else 1
+    along = centers[parts, 1 - axis]
+    across = centers[parts, axis]
+    sizes = stats[parts, 2 + axis]
+    center = np.median(across)
+    tolerance = max(3, float(np.median(sizes)) * (.58 if artistic else .46))
+    aligned = np.abs(across - center) <= tolerance
+    if np.count_nonzero(aligned) < 3 or np.ptp(along[aligned]) < max(8, float(np.median(sizes))):
+        return None
+    chosen = np.zeros(len(stats), dtype=bool)
+    chosen[np.asarray(parts)[aligned]] = True
+    return _SourceInk(extent, array, repaired, mask != 0, np.where(chosen[labels], labels, 0))
+
+
+def _retry_source_ink(image, line, polygon, patch, footprint, obstacles, *, vertical, artistic, detail):
+    reference = _source_ink_reference(image, line, polygon, vertical=vertical, artistic=artistic)
+    box, cleaned, mask, brightness = patch
+    if reference is None or reference.extent != box:
+        return patch
+    previous_mask = np.asarray(mask) > 0
+    before = np.where(previous_mask[..., None], np.asarray(cleaned), reference.original)
+    leftover = reference.residual(before, footprint)
+    if leftover is None:
+        return patch
+    old_count = int(np.count_nonzero(leftover))
+    detail.update(stage="residual", code="source_ink", reason="rejected", before=old_count)
+    near = cv2.dilate(leftover.astype(np.uint8), np.ones((5, 5), np.uint8)) != 0
+    extra = reference.repair_mask & near & ~previous_mask
+    if not extra.any() or np.count_nonzero(extra) > .15 * _area(line):
+        return patch
+    extra_image = Image.fromarray(extra.astype(np.uint8) * 255)
+    if any(_mask_reaches_box(box, extra_image, other) for other in obstacles):
+        detail["reason"] = "protected_region"
+        return patch
+    augmented = before.copy()
+    augmented[extra] = reference.background[extra]
+    difference = np.max(np.abs(reference.original[leftover].astype(np.int16) - augmented[leftover]), axis=1)
+    new_count = int(np.count_nonzero(difference <= 5))
+    if new_count > .45 * old_count:
+        return patch
+    detail.update(reason="accepted", after=new_count)
+    return box, Image.fromarray(augmented), Image.fromarray((previous_mask | extra).astype(np.uint8) * 255), brightness
+
+
+def _latin_art_box(original, candidate):
+    """Require a word-like row of distinct glyphs before looking for an omitted Latin effect."""
+    heights = [bottom - top for _, top, _, bottom in candidate.fragments]
+    if min(heights) < .6 * max(heights):
+        return None
+    # Repeated icons, windows and dots can have an equally regular baseline.
+    silhouettes = []
+    for fragment in candidate.fragments:
+        with original.crop(fragment).convert("L") as chip:
+            gray = np.asarray(chip)
+            ink = gray >= 206 if candidate.light_ink else gray <= 92
+            silhouettes.append(cv2.resize(ink.astype(np.float32), (12, 12), interpolation=cv2.INTER_AREA))
+    if max(float(np.abs(item - silhouettes[0]).mean()) for item in silhouettes[1:]) < .13:
+        return None
+    # Include a margin for the subsequent two-view OCR check, which requires interior glyphs.
+    margin = max(5, round(float(np.median(heights)) * .32))
+    box = _expanded(candidate.box, margin, margin, original.size)
+    if _source_ink_reference(original, box, None, artistic=True) is not None:
+        return box
+    return None
+
+
 def audit_page(original: Image.Image, output: Image.Image, regions: list[dict], *, trace=None) -> list[dict]:
     """Check coverage in the source and look for preserved source glyphs in edited regions."""
     if original.size != output.size:
@@ -878,25 +1078,34 @@ def audit_page(original: Image.Image, output: Image.Image, regions: list[dict], 
     detection = diagnostics.get("detection") or diagnostics
     japanese = detection.get("japanese_coverage") or detection.get("source_language") == "ja" or any(
         region.get("language") == "ja" or _KANA.search(region.get("original") or "") for region in regions)
-    if not japanese:
-        return findings
-    occupied = [box for region in regions if (box := _clip_box(region.get("box"), *original.size)) is not None]
-    for candidate in art_candidates(original, exclude=occupied, limit=6):
-        if len(candidate.fragments) < (3 if candidate.light_ink else 4):
-            continue
-        if any(overlap(candidate.box, item["box"]) > .70 for item in findings):
-            continue
-        if _original_ink_remains(original, output, candidate.box, light_ink=candidate.light_ink):
-            add("unread_art", candidate.box, "La auditoría encontró un posible texto artístico sin OCR.")
+    latin_audit = detection.get("source_language") in ("en", "auto") or any(
+        region.get("language") == "en" for region in regions)
+    if japanese or latin_audit:
+        occupied = [box for region in regions if (box := _clip_box(region.get("box"), *original.size)) is not None]
+        for candidate in art_candidates(original, exclude=occupied, limit=6, latin=not japanese):
+            if len(candidate.fragments) < (3 if candidate.light_ink else 4):
+                continue
+            if any(overlap(candidate.box, item["box"]) > .70 for item in findings):
+                continue
+            if not _original_ink_remains(original, output, candidate.box, light_ink=candidate.light_ink):
+                continue
+            box = candidate.box if japanese else _latin_art_box(original, candidate)
+            if box is not None:
+                add("unread_art", box, "La auditoría encontró un posible texto artístico sin OCR.")
 
     composed = None
     if "render" in diagnostics:
         # The renderer already reports why an untouched region retains its source text.
-        composed = {str(entry["region_id"]) for entry in diagnostics["render"]}
+        composed = {str(entry["region_id"]): entry for entry in diagnostics["render"]}
     for index, region in enumerate(regions, 1):
         original_text = (region.get("original") or "").strip()
         replacement = (region.get("translation") or "").strip()
-        if region.get("skip") or not replacement or original_text == replacement or not _CJK_GLYPH.search(original_text):
+        if region.get("skip") or not replacement or original_text == replacement:
+            continue
+        artistic = region.get("kind") in ("sfx", "art_text")
+        check_geometry = _check_supported_residual(region, detection.get("source_language"))
+        legacy_japanese = japanese and bool(_CJK_GLYPH.search(original_text))
+        if not check_geometry and not legacy_japanese:
             continue
         region_id = str(region.get("id") or index)
         if composed is not None and region_id not in composed:
@@ -905,11 +1114,23 @@ def audit_page(original: Image.Image, output: Image.Image, regions: list[dict], 
         if box is None:
             continue
         glyphs = region.get("glyph_boxes") or (box,)
-        artistic = region.get("kind") in ("sfx", "art_text")
-        for raw in glyphs:
+        polygons = region.get("polygons") or ()
+        lettering = _clip_box((composed or {}).get(region_id, {}).get("text_box"), *original.size)
+        for index, raw in enumerate(glyphs):
             glyph = _clip_box(raw, *original.size)
-            if glyph is not None and _original_ink_remains(original, output, glyph, dual_polarity=artistic):
-                add("source_ink", glyph, "La auditoría detectó posible tinta japonesa residual después de componer.", region_id)
+            if glyph is None:
+                continue
+            residual = False
+            if check_geometry:
+                polygon = polygons[index] if index < len(polygons) else None
+                reference = _source_ink_reference(original, glyph, polygon, vertical=region.get("vertical"), artistic=artistic)
+                if reference is not None:
+                    with output.crop(reference.extent).convert("RGB") as rendered:
+                        residual = reference.residual(np.asarray(rendered), lettering) is not None
+            if legacy_japanese and not residual:
+                residual = _original_ink_remains(original, output, glyph, dual_polarity=artistic)
+            if residual:
+                add("source_ink", glyph, "La auditoría detectó posibles restos del texto original después de componer.", region_id)
                 break
     return findings
 
@@ -2500,6 +2721,8 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                          and confidence >= .66 and len(original_text) >= 3)
         if automatic and confidence >= .92 and region.get("kind") in ("dialogue", "narration", "art_text"):
             white_islands = white_islands or len(re.findall(r"[A-Za-z]{2,}", original_text)) >= 3
+        check_residual = (automatic_repair and not mask_margin and not manual_repair and not region.get("manual")
+                          and _check_supported_residual(region))
         for j, line in enumerate(glyphs):
             fragment = {"stage": "mask", "fragment": j}
             outcome["attempts"].append(fragment)
@@ -2523,6 +2746,16 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                 fragment.setdefault("reason", "mask_missing")
                 break
             fragment["reason"] = "accepted"
+            if check_residual:
+                detail = {"fragment": j}
+                obstacles = [other for index, group in enumerate(footprints) if index != position for other in group]
+                obstacles += [glyph for index, glyph in enumerate(glyphs) if index != j and glyph is not None]
+                patch = _retry_source_ink(image, line, polygons[j] if j < len(polygons) else None, patch,
+                                          footprint, obstacles + painted + repaired_areas,
+                                          vertical=region.get("vertical"), artistic=artistic, detail=detail)
+                if "code" in detail:
+                    outcome["attempts"].append(detail)
+                    check_residual = False
             patches.append(patch)
             tones.append(patch[3])
 
@@ -2585,7 +2818,9 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                                     "neural_repair": neural_count > before_repairs, "ctd_mask": ctd_count > before_ctd,
                                     "font_px": layout[1].size if layout is not None else None,
                                     "lines": layout[0].count("\n") + 1 if layout is not None else None,
-                                    "recovered": bool(region.get("ocr_recovery") or reflow or (automatic and any(
+                                    "recovered": bool(region.get("ocr_recovery") or reflow or any(
+                                        step["stage"] == "residual" and step["reason"] == "accepted"
+                                        for step in outcome["attempts"]) or (automatic and any(
                                         step.get("method") in ("flat_components", "colour_ramp", "outline", "contrast", "ctd")
                                         for step in outcome["attempts"] if step["stage"] == "mask")))})
         painted.append(footprint)

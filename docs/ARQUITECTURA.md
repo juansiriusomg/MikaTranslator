@@ -9,6 +9,7 @@
 | `app/store.py` | SQLite, migraciones, huellas, cola, historial, notas y correcciones. |
 | `app/imaging.py` | Inspección de archivos, rasterización por página, OCR, regiones, limpieza y tipografía. |
 | `app/worker.py` | Trabajo secuencial, puntos de control, traducción contextual y publicación progresiva. |
+| `app/review_summary.py` | Agrupación de incidencias de páginas en revisión o con error. Lee los avisos guardados en SQLite y deduplica los mensajes de cada página. |
 | `app/translation.py` | Gestión de llama.cpp y OPUS‑MT, peticiones locales y liberación de modelos. |
 | `app/narrative.py` | Recuperación de diálogos anteriores y notas confirmadas. |
 | `app/resources.py` | Métricas de procesos, RAM, GPU y disco, prioridad y propiedad de procesos en Windows. |
@@ -33,6 +34,10 @@ En fondos simples se reparan los píxeles de los caracteres. En un globo cerrado
 La pausa cooperativa termina la unidad en curso y deja de asignar unidades nuevas. Si tarda más de 22 segundos, la interfaz finaliza los procesos del trabajo. La acción **Liberar recursos** los finaliza inmediatamente. Windows Job Objects acotan ese cierre a los procesos de Mika. Los puntos de control ya confirmados quedan en SQLite. Al reabrir, Mika restaura los estados interrumpidos a la fase previa que puede repetir. Una instancia de la interfaz mantiene el bloqueo local de la base de datos.
 
 ## Memoria narrativa y revisión
+
+En las líneas horizontales inglesas de un PDF, Mika contrasta el OCR con una franja central de la capa de texto. Solo puede ajustar espacios cuando los demás caracteres coinciden. Conserva la puntuación final del OCR y la lectura inicial en `raw_ocr`. Los escaneos sin texto y las páginas rotadas mantienen la ruta visual. Una cantidad decimal situada en una línea independiente se separa de la frase y conserva su posición en la imagen. Las fichas, las correcciones manuales y el glosario de la obra tienen prioridad sobre las propuestas automáticas.
+
+La auditoría busca posibles omisiones fuera de globos en inglés y japonés. En inglés exige una fila de trazos diferentes y alineados para filtrar patrones repetidos. Dentro de una zona ya rotulada, el análisis compara los componentes de la tinta original con la imagen reparada. Si encuentra restos suficientes en una máscara compatible, máxima calidad prueba una ampliación local una vez. La acepta si reduce al menos un 55 % los píxeles residuales medidos sin invadir zonas vecinas o ya editadas. Los intentos y sus resultados se guardan en `composition`. Los efectos japoneses breves también se comprueban por contraste.
 
 Hy‑MT3 recibe el texto de la región, las líneas cercanas en orden de lectura, las coincidencias del glosario y, en los perfiles de mayor contexto, extractos de diálogos previos y notas confirmadas. Las notas pueden registrar personajes, apodos, pronombres, relaciones, voz, escenas, eventos y dudas. La página y el ID de región vinculan la nota con su evidencia. Las dudas se conservan para revisión humana. Las notas editoriales se introducen desde la interfaz. Mika guarda también extractos literales y declaraciones explícitas de nombre y pronombres. El índice FTS5 con trigramas permite recuperar referencias más antiguas en la misma obra, incluso fuera de las páginas cercanas.
 
