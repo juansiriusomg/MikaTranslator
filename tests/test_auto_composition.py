@@ -4,11 +4,12 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 
 from app import imaging
 from app.store import Store
-from app.worker import ResourcePause, Work
+from app.translation import strip_response_labels
+from app.worker import ResourcePause, Work, _invariant_measurements
 from tests.composition_fixtures import composition_cases
 
 
@@ -135,3 +136,58 @@ class AutomaticCompositionTests(unittest.TestCase):
             self.assertEqual(finished['phase'],'review')
             self.assertTrue(Path(finished['translated_image']).is_file())
             self.assertEqual(finished['regions'][0]['translation'],'Hola')
+
+    def test_numeric_ocr_never_replaces_the_original_chart_label(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / 'input.png'
+            with Image.new('RGB', (430, 370), 'white') as picture:
+                ImageDraw.Draw(picture).text((75,90),'180g', fill='black',font_size=34)
+                picture.save(source)
+            store = Store(root / 'library')
+            identifier, _ = store.add(source, imaging.inspect_source(source), {'mode':'quality','source':'en'})
+            self.assertTrue(store.status(identifier,'running',('ready',)))
+            worker = Work(store, identifier)
+            worker.validate_source()
+            number = {'id':'r1','original':'1809','box':[64,76,160,130],
+                      'glyph_boxes':[[64,76,160,130]],'polygons':[polygon([64,76,160,130])]}
+            page = store.page(identifier,1)
+            self.assertTrue(store.checkpoint(identifier,1,page['revision'],{'phase':'ocr','regions':[number]}))
+            with patch.object(worker,'model',side_effect=AssertionError):
+                worker.translate(store.page(identifier,1),worker.job['options'])
+            worker.render(store.page(identifier,1))
+            result = store.page(identifier,1)
+            self.assertEqual(result['diagnostics']['composition'][0]['reason'],'invariant_measurement')
+            with Image.open(source) as before, Image.open(result['translated_image']) as after:
+                self.assertIsNone(ImageChops.difference(before,after).getbbox())
+
+    def test_latin_groups_follow_columns_and_speaker_alignment(self):
+        gray = np.full((240,440),255,np.uint8)
+        first = [(200,55,320,78),(212,73,306,100)]
+        second = [(153,117,251,141),(160,138,243,165)]
+        lines = [imaging._Line(box,polygon(box),'Text',.96,'en',False) for box in first+second]
+        groups = imaging._group_lines(lines,gray)
+        self.assertEqual([[line.box for line in group] for group in groups],[first,second])
+
+    def test_invariants_distinguish_graphic_marks_and_dialogue(self):
+        self.assertTrue(_invariant_measurements("00\nQ"))
+        self.assertTrue(_invariant_measurements("0\n0\n日"))
+        self.assertTrue(_invariant_measurements("-12,5 kg"))
+        self.assertFalse(_invariant_measurements("Give me 12 apples"))
+        self.assertFalse(_invariant_measurements("日"))
+        self.assertFalse(_invariant_measurements("12人"))
+
+    def test_labels_are_removed_without_erasing_literal_dialogue(self):
+        self.assertEqual(strip_response_labels("[Texto de origen]\nHola.", "Hello."), "Hola.")
+        self.assertEqual(strip_response_labels("[Texto de origen]", "Hello."), "")
+        self.assertEqual(strip_response_labels("[Texto de origen]", "Ella escribió [Texto de origen]"),
+                         "[Texto de origen]")
+
+    def test_sentence_does_not_swallow_a_weak_standalone_mark(self):
+        gray = np.full((240,440),255,np.uint8)
+        phrase, mark = (124,76,299,104),(219,108,245,133)
+        examples = [
+            imaging._Line(phrase,polygon(phrase),'Something similar.',.98,'en',False),
+            imaging._Line(mark,polygon(mark),'Q',.52,'en',False),
+        ]
+        self.assertEqual(len(imaging._group_lines(examples,gray)),2)

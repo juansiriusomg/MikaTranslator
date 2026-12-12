@@ -619,6 +619,16 @@ def _neighbors(first: _Line, second: _Line, gray: np.ndarray) -> bool:
     short = min(a[along_axis + 2] - a[along_axis], b[along_axis + 2] - b[along_axis])
     if end - start < 0.4 * short:
         return False
+    if first.language in ("latin", "en", "es", "fr", "pt", "it", "de") and not first.vertical:
+        earlier, later = (first, second) if first.box == a else (second, first)
+        if (earlier.text.rstrip().endswith((".", "!", "?", "…")) and len(earlier.text) >= 8
+                and (later.confidence or 0) < .67 and re.fullmatch(r"[A-HJ-Z0-9]", later.text.strip())):
+            return False
+        if gap >= .40 * min(size_a, size_b):
+            edge_distance = min(abs(a[0]-b[0]), abs(a[2]-b[2]))
+            centre_distance = abs((a[0]+a[2])-(b[0]+b[2])) / 2
+            if min(edge_distance, centre_distance) > .28 * short:
+                return False
     if gap <= 1:
         return True
     bridge = gray[start:end, a[2]:b[0]] if first.vertical else gray[a[3]:b[1], start:end]
@@ -2484,8 +2494,12 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         mask_margin = region.get("mask_margin", 0)
         mask_margin = max(-3, min(mask_margin, 4)) if isinstance(mask_margin, int) else 0
         artistic = space is None and region.get("kind") in ("sfx", "art_text")
+        original_text = str(region.get("original", ""))
+        confidence = region.get("confidence") or 0
         white_islands = (region.get("language") == "ja" and region.get("vertical") and region.get("kind") != "sfx"
-                         and (region.get("confidence") or 0) >= .66 and len(str(region.get("original", ""))) >= 3)
+                         and confidence >= .66 and len(original_text) >= 3)
+        if automatic and confidence >= .92 and region.get("kind") in ("dialogue", "narration", "art_text"):
+            white_islands = white_islands or len(re.findall(r"[A-Za-z]{2,}", original_text)) >= 3
         for j, line in enumerate(glyphs):
             fragment = {"stage": "mask", "fragment": j}
             outcome["attempts"].append(fragment)

@@ -222,6 +222,19 @@ def _name_evidence(names: tuple[_JapaneseName, ...]) -> tuple[list[dict], list[s
         items.append(item)
     return items, warnings
 
+_PROMPT_LABEL = re.compile(
+    r"\[\s*(?:source text|texto de origen|background information|información de contexto|translation|traducción)\s*\]",
+    re.IGNORECASE,
+)
+
+
+def strip_response_labels(text, original):
+    """Discard standalone prompt labels absent from the original dialogue."""
+    present = original.casefold()
+    return "\n".join(line for line in text.splitlines()
+                     if not _PROMPT_LABEL.fullmatch(line.strip()) or line.strip().casefold() in present).strip()
+
+
 def _restore_japanese_names(translation: str, names: tuple[_JapaneseName, ...]) -> str:
     if not names:
         return translation
@@ -854,6 +867,9 @@ class Translator(_LlamaServer):
         }
         translated = result.strip()
         self.last_raw_translation = translated
+        translated = strip_response_labels(translated, original)
+        if not translated:
+            raise TranslationError("El modelo devolvió una etiqueta en lugar del diálogo.")
         if _language_name(source) == 'Japanese' and _language_name(target) == 'Spanish':
             translated = _neutralize_unverified_titles(original, translated)
         return _finish_japanese_recipients(translated, text, names, context, warnings=self.last_warnings)

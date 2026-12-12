@@ -13,7 +13,8 @@ from .narrative import contextual_translation, cues, memory_snippets, source_wit
 from .repair_cache import RepairCache
 from .resources import Monitor, lower_priority
 from .store import PROFILES, Store, source_files, source_fingerprint
-from .translation import DEFAULT_JAPANESE_MODEL, Reviewer, TranslationError, TranslationResourceError, Translator
+from .translation import (DEFAULT_JAPANESE_MODEL, Reviewer, TranslationError, TranslationResourceError,
+                          Translator, strip_response_labels)
 
 
 class Interrupted(Exception):
@@ -69,6 +70,29 @@ def weak_art_ocr(region, options, glossary):
 
 def _retained_weak_ocr(region):
     return not region.get('translation') and _WEAK_ART_OCR_WARNING in (region.get('review') or ())
+
+
+_MEASUREMENT = re.compile(
+    r'[+−-]?\d+(?:[.,]\d+)?(?:\s*(?:%|°[cf]?|µg|mg|g|kg|mm|cm|km|m|ml|l|ms|s|min|h|hz|bpm))?',
+    re.IGNORECASE,
+)
+
+
+def _invariant_measurements(text):
+    values = text.strip().splitlines()
+    measurements = [bool(_MEASUREMENT.fullmatch(value.strip())) for value in values]
+    if not any(measurements):
+        return False
+    multiple_values = sum(measurements) >= 2
+    return all(numeric or re.fullmatch(r'[A-Z]', value.strip(), re.ASCII)
+               or (multiple_values and len(value.strip()) == 1 and value.strip().isalpha())
+               for numeric, value in zip(measurements, values, strict=True))
+
+
+def _same_visibility(original, translation):
+    before = ' '.join(original.casefold().split()).strip(' .!?…')
+    after = ' '.join(translation.casefold().split()).strip(' .!?…')
+    return bool(before) and before == after
 
 
 def review_flags(original, translated, glossary=None):
@@ -357,6 +381,13 @@ class Work:
                     region['review'] = [_WEAK_ART_OCR_WARNING]
                     self.save(page, regions=page['regions'])
                 continue
+            if _invariant_measurements(original) and original not in glossary and 'request_alternative' not in region:
+                if region.get('translation_engine') != 'Medidas conservadas' or region.get('translation') != original:
+                    region.update(translation=original, translated_from=original, translation_engine='Medidas conservadas',
+                                  initial_translation=original, review=[])
+                    region.pop('refresh_translation', None)
+                    self.save(page, regions=page['regions'])
+                continue
             if region.get('translated_from') == original and not region.get('refresh_translation') and (
                     region.get('translation') or region.get('sfx_hold')):
                 continue
@@ -570,6 +601,19 @@ class Work:
                     reason = 'uncertain_effect'
                 elif excluded(region, options):
                     reason = 'excluded_by_profile'
+                if not reason and not region.get('manual_translation') and region.get('translation'):
+                    original_text = region.get('original') or ''
+                    clean = region['translation']
+                    if region.get('translation_engine') != 'Glosario de la obra':
+                        clean = strip_response_labels(clean, original_text)
+                    if not clean:
+                        reason = 'model_scaffold'
+                    elif region.get('translation_engine') == 'Medidas conservadas' and clean == original_text.strip():
+                        reason = 'invariant_measurement'
+                    elif _same_visibility(original_text, clean):
+                        reason = 'translation_identity'
+                    elif clean != region['translation']:
+                        region = region | {'translation': clean}
                 layers.append(region | {'skip': True, 'composition_exclusion': reason} if reason else region)
             output, warnings = imaging.render_page(
                 original, layers, target_language=options['target'], trace=diagnostics, repair_cache=self.repair_cache,
@@ -615,7 +659,11 @@ class Work:
         if not page['regions']:
             warnings.append('OCR sin texto. Revisa si se omitió alguna región.')
         for region in layers:
-            if region.get('skip') and not (region.get('sfx_hold') or _retained_weak_ocr(region)):
+            reason = region.get('composition_exclusion')
+            if reason == 'model_scaffold':
+                warnings.append(f"{region['id']}: el modelo devolvió una etiqueta en lugar del diálogo.")
+            if region.get('skip') and not (region.get('sfx_hold') or _retained_weak_ocr(region)
+                                           or reason == 'translation_identity'):
                 continue
             warnings.extend(f"{region['id']}: {warning}" for warning in region.get('review', ()))
             if not region.get('translation') and not region.get('skip'):
