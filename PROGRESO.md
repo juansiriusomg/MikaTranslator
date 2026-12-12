@@ -26,6 +26,12 @@
 - La copia de desarrollo procesó las 74 páginas de la selección real y se abrió su PDF de exportación de 74 páginas. La auditoría conservó 72 páginas en revisión. La causa más frecuente que dejó tinta original fue una limpieza incierta.
 - Se compararon modelos de traducción japoneses, se verificó el índice de lecturas y se probó la reconstrucción selectiva con Comic Text Detector y MI‑GAN. El informe documenta diferencias de velocidad, cobertura y calidad, además de la comparación experimental con LaMa. [Actualización japonesa](docs/ACTUALIZACION_JAPONESA.md)
 
+## 12 de diciembre de 2026
+
+- La rama `mika-production` tiene su propia instalación y biblioteca. Se comprobó el lanzador, la reparación del entorno y un respaldo íntegro de la biblioteca anterior.
+- El perfil automático incorpora máscaras por tinta y fondo, reconstrucción localizada, recuperación de texto omitido y separación silábica española. En el banco de composición principal colocó 13 de 13 regiones con la misma entrada anotada.
+- La prueba de 20 páginas partió del PDF y recorrió OCR, traducción, composición, pausa, reanudación y ambas exportaciones. Colocó 19 regiones y conservó un efecto ambiguo con aviso. [Pruebas y mediciones](docs/PRUEBAS.md#recorrido-integral-de-producción)
+
 ## Pendiente de validación o desarrollo
 
 - Segunda obra anotada para medir cobertura, calidad comparativa y falsos positivos en efectos artísticos.

@@ -47,6 +47,27 @@ $anterior = 'C:\Ruta\actualizacion-integral\Mika Translator'
 
 Para repetir solo los dos casos reparados, añade `--case holdout_colour_sign --case holdout_close_line` al último comando. Para comparar `v0.1.0`, indica una copia de esa revisión en `--engine-root`. `--output` guarda el JSON completo y `--examples` genera comparaciones PNG en un directorio de datos local. Usa destinos nuevos para cada medición. La reconstrucción neuronal utiliza los modelos locales disponibles. [Instalación de modelos](INSTALACION.md)
 
+### Recorrido integral de producción
+
+El PDF sintético de 20 páginas se procesó con el perfil automático y sus regiones anotadas. Mika detectó 20 de 20 a IoU ≥ 0,50 y compuso 19. El error de caracteres fue 0 % en el recuento normalizado, que excluye espacios y puntuación. La página restante conservó `ザワザワ`. El OCR recuperó sus cuatro caracteres, pero la escena sintética no establecía si describían un murmullo o inquietud. Otros tres avisos se debieron a palabras latinas aisladas que conservaron un idioma de origen incierto. Sus traducciones se compusieron.
+
+Se comprobó la primera página antes de terminar la obra. Tras pausar y reanudar, conservó su PNG byte a byte. El SHA‑256 del PDF de entrada permaneció idéntico. PDFium abrió las 20 páginas del PDF exportado y el CBZ pasó el control de sus entradas. PLaMo 2B tradujo el japonés y Hy‑MT3 el inglés. Los modelos de reconstrucción se usaron en recortes. El banco comprobó las conexiones locales a lo largo de ambas ejecuciones.
+
+| Etapa | Tiempo | RAM disponible inicial / mínima / final | VRAM libre inicial / mínima / final | Pico RSS muestreado |
+| --- | ---: | ---: | ---: | ---: |
+| Primera página y pausa | 16,11 s | 7.856 / 5.967 / 7.895 MiB | 2.830 / 1.407 / 2.830 MiB | 1.990 MiB |
+| Reanudación y resto de la obra | 111,48 s | 7.893 / 5.468 / 7.880 MiB | 2.830 / 1.396 / 2.820 MiB | 2.437 MiB |
+
+La ejecución midió 127,59 s entre las dos etapas. Las medidas de RAM corresponden a memoria disponible en Windows y el RSS incluye los procesos propios del banco. Las métricas describen estas 20 páginas.
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_workflow '.data/validacion-nueva' --suite all
+```
+
+La suite de la rama pasó 183 pruebas automatizadas. En una reconstrucción nativa de LaMa, un recorte de 850 × 236 px obligó a cruzar el límite de un mosaico de 512 px. Sobre la tinta anotada, el error absoluto medio bajó de 140,65 a 11,48 y ningún píxel exterior a la máscara cambió. La operación tomó 23,09 s y registró 536 MiB de RSS máximo. El banco compara con un fondo limpio conocido. Ejecuta `python -m tests.quality_reconstruction --wide` para repetir esa prueba.
+
+La rama de producción también arrancó mediante `INICIAR.bat` en una sesión Qt fuera de pantalla. `REPARAR.bat` reinstaló las dependencias fijadas y `DIAGNOSTICO.bat -VerifyModel` confirmó PLaMo, Comic Text Detector, MI‑GAN y LaMa. El SHA‑256 de la biblioteca aislada de validación coincidió antes y después de la reparación.
+
 ## Medición en Windows con el equipo en uso
 
 El PDF de prueba tiene dos páginas escaneadas sintéticas. Contiene un globo inglés de dos oraciones, un diálogo japonés horizontal y otro japonés vertical. Cada medición exitosa incluyó detección, OCR, traducción real, composición y reproducción del PDF exportado. Se comprobó que el archivo original conservó sus bytes. Los tiempos incluyen el arranque y el OCR. Son mediciones de una muestra corta realizada con cargas del equipo que variaron entre ejecuciones.

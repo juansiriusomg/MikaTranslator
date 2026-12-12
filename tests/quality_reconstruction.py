@@ -45,6 +45,25 @@ def samples():
         yield name, (truth, source, ink, mask)
 
 
+def wide_sample():
+    width, height = 850, 236
+    y, x = np.indices((height, width))
+    paper = np.uint8(218 - 59 * ((x + 2*y) % 21 < 6))
+    base = np.repeat(paper[..., None], 3, axis=-1)
+    with Image.fromarray(base) as truth, Image.new('L', truth.size) as glyph, truth.copy() as source:
+        brush = ImageDraw.Draw(truth)
+        brush.line((0, 157, 849, 103), fill=(61,63,67), width=3)
+        source.paste(truth)
+        ImageDraw.Draw(glyph).text((425, 120), 'THE STATION OPENS AT SUNRISE',
+                                  font=ImageFont.load_default(size=46), anchor='mm', fill=255)
+        source.paste((18, 22, 27), mask=glyph)
+        clean, original = np.array(truth), np.array(source)
+        alpha = np.asarray(glyph) != 0
+    mask = cv2.dilate(np.uint8(alpha)*255, np.ones((3,3),dtype=np.uint8))
+    assert np.ptp(np.nonzero(mask)[1]) > 512
+    return clean, original, alpha, mask
+
+
 def measure(backend, lama_path, fixtures):
     begin = perf_counter()
     process = psutil.Process()
@@ -100,10 +119,11 @@ def measure(backend, lama_path, fixtures):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lama', type=Path, default=LAMA_PATH)
+    parser.add_argument('--wide', action='store_true', help='Medir LaMa con mosaicos sobre un recorte ancho.')
     args = parser.parse_args()
     lower_priority()
     cv2.setNumThreads(1)
-    fixtures = dict(samples())
+    fixtures = {"trama_ancha":wide_sample()} if args.wide else dict(samples())
     report = {
         'lama_revision': LAMA_REVISION,
         'structured_context': {name: structured_repair_context(source, mask)
@@ -111,7 +131,7 @@ def main():
         'initial_mae_ink': {name: round(float(np.abs(source.astype(np.int16) - truth)[ink].mean()), 3)
                             for name, (truth, source, ink, _) in fixtures.items()},
     }
-    for backend in ('telea', 'mi-gan', 'lama'):
+    for backend in (('lama',) if args.wide else ('telea', 'mi-gan', 'lama')):
         report[backend] = measure(backend, args.lama, fixtures)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 

@@ -16,7 +16,7 @@ from zipfile import ZipFile
 import psutil
 
 from app.exporting import export, write_pdf
-from app.imaging import inspect_source
+from app.imaging import inspect_source, load_page
 from app.resources import Monitor, OwnedJob, lower_priority, terminate_owned_tree, worker_python
 from app.store import DATA, Store
 from tests.benchmark import OFFLINE_ENTRY, check_connections
@@ -161,13 +161,7 @@ def validate(directory, backend, suite):
                             'translation_inferences':page['diagnostics'].get('translation_inferences',0),
                             'translation':matched.get('translation',''), 'engine':matched.get('translation_engine',''),
                             'composed':bool(matched.get('id') in placed), 'warnings':page['warnings']})
-    for kind in ('pdf','cbz'):
-        output = directory / f'exportado.{kind}'
-        assert export(store, identifier, output, kind) == len(reference)
-        assert len(inspect_source(output)) == len(reference)
-        if kind=='cbz':
-            with ZipFile(output) as archive:
-                assert archive.testzip() is None
+    export_results(store, identifier, directory, len(reference))
     return {'pages':len(reference),'published_first_before_pause':True,'first_image_preserved':True,
             'input_identical':True,'paused':paused,'resumed':resumed,'results':stats,'exports':['pdf','cbz'],
             'region_recall_iou_50':sum(r['detected'] for r in stats),
@@ -175,21 +169,74 @@ def validate(directory, backend, suite):
             'matched_regions_composed':sum(r['composed'] for r in stats)}
 
 
+def export_results(store, identifier, directory, pages):
+    for kind in ('pdf','cbz'):
+        output = directory / f'exportado.{kind}'
+        assert export(store, identifier, output, kind) == pages
+        assert len(inspect_source(output)) == pages
+        if kind=='cbz':
+            with ZipFile(output) as archive:
+                assert archive.testzip() is None
+
+
+def validate_licensed(directory, backend, manifest):
+    spec = json.loads(manifest.read_text(encoding='utf-8'))
+    source = (manifest.parent / spec['source_pdf']).resolve()
+    refs = spec['refs']
+    if (not source.is_relative_to(DATA) or not refs or not all(ref in inspect_source(source) for ref in refs)):
+        raise ValueError('El PDF autorizado y sus páginas deben estar disponibles en la copia local.')
+    original_hash = content_digest(source)
+    store = Store(directory / 'library')
+    options = {'mode':'quality','backend':backend,'source':spec['source'],'target':spec['target'],
+               'direction':spec['direction'],'native_scan':True}
+    identifier, _ = store.add(source, refs, options)
+    performance = run_worker(store, identifier)
+    assert content_digest(source) == original_hash
+    export_results(store, identifier, directory, len(refs))
+    evidence = []
+    sizes = []
+    for ref in refs:
+        with load_page(source, ref, native_scan=options['native_scan']) as image:
+            sizes.append(image.size)
+    for expected in spec['regions']:
+        number = expected['page']
+        page = store.page(identifier,number)
+        width, height = sizes[number-1]
+        box = [round(value * (width if i%2==0 else height)) for i,value in enumerate(expected['box'])]
+        closest = max(page['regions'], key=lambda row: overlap(box,row['box']), default=None)
+        match = overlap(box,closest['box']) if closest is not None else 0.0
+        rendered = {entry['region_id'] for entry in page['diagnostics'].get('render',[])}
+        evidence.append(expected | {'iou':round(match,3),'ocr':closest.get('original','') if closest else '',
+                                   'translation':closest.get('translation','') if closest else '',
+                                   'placed':bool(closest and match>=.5 and closest['id'] in rendered)})
+    counts = {phase: sum(page['phase']==phase for page in store.pages(identifier)) for phase in ('done','review','error')}
+    return {'pages':len(refs),'source_sha256':original_hash,'input_identical':True,'exports':['pdf','cbz'],
+            'performance':performance,'phases':counts,'annotated_regions':evidence}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
     parser.add_argument('--backend', choices=('auto','cpu','vulkan'), default='auto')
     parser.add_argument('--suite', choices=('main','holdout','all'), default='main')
+    parser.add_argument('--manifest',type=Path,help='Selección anotada de un PDF autorizado, dentro de los datos locales.')
     args = parser.parse_args()
     dest = args.directory.resolve()
     if dest == DATA or not dest.is_relative_to(DATA) or dest.exists():
         parser.error('La ruta debe ser una carpeta nueva dentro de los datos locales de desarrollo.')
     lower_priority()
     dest.mkdir(parents=True)
-    report = validate(dest, args.backend, args.suite)
-    payload = json.dumps(report, indent=2, ensure_ascii=False)
-    (dest/'informe.json').write_text(payload+'\n',encoding='utf-8')
-    print(f"{report['matched_regions_composed']}/{report['pages']} regiones anotadas compuestas",flush=True)
+    if args.manifest:
+        manifest = args.manifest.resolve()
+        if not manifest.is_relative_to(DATA):
+            parser.error('El manifiesto debe estar en los datos locales de desarrollo.')
+        report = validate_licensed(dest,args.backend,manifest)
+        placed = sum(region['placed'] for region in report['annotated_regions'])
+        print(f"{placed}/{len(report['annotated_regions'])} regiones de referencia compuestas",flush=True)
+    else:
+        report = validate(dest,args.backend,args.suite)
+        print(f"{report['matched_regions_composed']}/{report['pages']} regiones anotadas compuestas",flush=True)
+    (dest/'informe.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
 
 
 if __name__ == '__main__':
