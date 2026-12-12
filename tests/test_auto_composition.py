@@ -8,7 +8,7 @@ from PIL import Image, ImageChops, ImageDraw
 
 from app import imaging
 from app.store import Store
-from app.translation import strip_response_labels
+from app.translation import contextual_english_glossary, strip_response_labels
 from app.worker import ResourcePause, Work, _invariant_measurements
 from tests.composition_fixtures import composition_cases
 
@@ -191,3 +191,12 @@ class AutomaticCompositionTests(unittest.TestCase):
             imaging._Line(mark,polygon(mark),'Q',.52,'en',False),
         ]
         self.assertEqual(len(imaging._group_lines(examples,gray)),2)
+
+    def test_statistical_word_uses_context_and_preserves_other_senses(self):
+        self.assertEqual(contextual_english_glossary('The mode is the most frequent value in the dataset.'),
+                         {'mode':'moda'})
+        self.assertNotIn('mode',contextual_english_glossary('Switch the camera mode.', ['Our dataset lists frequencies.']))
+        self.assertEqual(contextual_english_glossary('MEDIAN', ['The data show a frequency distribution.']),
+                         {'MEDIAN':'mediana'})
+        self.assertNotIn('median',contextual_english_glossary('The road median divides the lanes.',
+                                                             ['Data show a frequency distribution.']))

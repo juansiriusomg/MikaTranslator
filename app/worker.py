@@ -14,7 +14,7 @@ from .repair_cache import RepairCache
 from .resources import Monitor, lower_priority
 from .store import PROFILES, Store, source_files, source_fingerprint
 from .translation import (DEFAULT_JAPANESE_MODEL, Reviewer, TranslationError, TranslationResourceError,
-                          Translator, strip_response_labels)
+                          Translator, contextual_english_glossary, strip_response_labels)
 
 
 class Interrupted(Exception):
@@ -445,6 +445,13 @@ class Work:
                 neighbors = cast + neighbors
             character_options = {'characters': characters} if characters else {}
             matching = {term: target for term, target in glossary.items() if term.casefold() in original.casefold()}
+            if source == 'en' and options['target'] == 'es':
+                own_terms = {term.casefold() for term in matching}
+                contextual = contextual_english_glossary(
+                    original, [text for number, rid, text, _ in context[start:end]
+                               if (number,rid) != current],
+                )
+                matching.update({term: value for term, value in contextual.items() if term.casefold() not in own_terms})
             if source == 'ja' and options['target'] == 'es':
                 from .translation import japanese_glossary_terms
                 matching = japanese_glossary_terms(model_source, matching, neighbors, characters)
@@ -452,7 +459,7 @@ class Work:
                 model = None
                 if original in matching:
                     output = matching[original]
-                    region['translation_engine'] = 'Glosario de la obra'
+                    region['translation_engine'] = 'Glosario de la obra' if original in glossary else 'Glosario contextual'
                 else:
                     model = self.model(options, source, options['target'])
                     inferences += 1

@@ -222,6 +222,28 @@ def _name_evidence(names: tuple[_JapaneseName, ...]) -> tuple[list[dict], list[s
         items.append(item)
     return items, warnings
 
+_STATISTICS_CUES = re.compile(
+    r"\b(?:data(?:\s*set)?|distributions?|frequenc(?:y|ies)|frequent(?:ly)?|"
+    r"percentiles?|histograms?|quantiles?|observations?|arithmetic mean|standard deviation)\b", re.I
+)
+
+
+def contextual_english_glossary(original, source_context=()):
+    """Offer established statistical equivalents when the English source supports that sense."""
+    choices = {"central tendency": "tendencia central", "arithmetic mean": "media aritmética",
+               "standard deviation": "desviación estándar"}
+    local = set(match.casefold() for match in _STATISTICS_CUES.findall(original))
+    nearby = set(match.casefold() for line in source_context for match in _STATISTICS_CUES.findall(line))
+    if (len(local) >= 2 or (local and len(local | nearby) >= 3)) and not re.search(
+            r"\b(?:airplane|camera|game|safe|silent|dark)\s+mode\b", original, re.I):
+        choices["mode"] = "moda"
+    if ((len(local) >= 2 or len(nearby) >= 3)
+            and not re.search(r"\b(?:road median|median strip|central reservation)\b", original, re.I)):
+        choices["median"] = "mediana"
+    pattern = re.compile(r"\b(?:" + "|".join(map(re.escape, choices)) + r")\b", re.I)
+    return {match[0]: choices[match[0].casefold()] for match in pattern.finditer(original)}
+
+
 _PROMPT_LABEL = re.compile(
     r"\[\s*(?:source text|texto de origen|background information|información de contexto|translation|traducción)\s*\]",
     re.IGNORECASE,
