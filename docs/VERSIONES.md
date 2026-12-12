@@ -13,6 +13,8 @@ Se verificó la integridad del respaldo SQLite y se recuperó el código del bun
 
 ## Copia de producción y respaldo previo
 
+`v0.2.0-rc.1` identifica la candidata local de producción del 12 de diciembre. El acceso **Mika Translator - Producción** del escritorio de este equipo apunta a su `INICIAR.bat`. La carpeta de la copia debe mantenerse en su ubicación para que funcione el acceso. El código quedó respaldado en `.backups/v0.2.0-rc.1/codigo.bundle`. Conserva por separado las bibliotecas, las imágenes de entrada, los modelos y las exportaciones.
+
 `mika-production` parte de `actualizacion-integral` en `ca3d137`. La etiqueta `v0.1.0` y la rama `actualizacion-integral` se conservan como puntos de recuperación. Abre el `INICIAR.bat` de la carpeta correspondiente a la versión que quieres usar. La copia de producción tiene sus propios `.venv`, `models` y `.data`, con una biblioteca vacía antes de importar.
 
 | Archivo en la copia de producción | Contenido |

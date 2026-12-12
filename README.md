@@ -1,6 +1,6 @@
 # Mika Translator · Manga Translation Studio
 
-Aplicación de escritorio para Windows que importa obras ilustradas, reconoce su texto, lo traduce en el equipo y compone páginas editables. El destino inicial es español latinoamericano. El recorrido se probó con material sintético en inglés y japonés, incluido japonés horizontal y vertical.
+Aplicación de escritorio para Windows que importa obras ilustradas, reconoce su texto, lo traduce en el equipo y compone páginas editables. El destino inicial es español latinoamericano. El recorrido se probó con japonés horizontal y vertical, inglés y cuatro páginas de un cómic publicado con licencia abierta. [Resultados y límites de la validación](docs/PRUEBAS.md#composición-automática-de-producción)
 
 ## Iniciar
 

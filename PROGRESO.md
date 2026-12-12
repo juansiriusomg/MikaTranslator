@@ -31,10 +31,13 @@
 - La rama `mika-production` tiene su propia instalación y biblioteca. Se comprobó el lanzador, la reparación del entorno y un respaldo íntegro de la biblioteca anterior.
 - El perfil automático incorpora máscaras por tinta y fondo, reconstrucción localizada, recuperación de texto omitido y separación silábica española. En el banco de composición principal colocó 13 de 13 regiones con la misma entrada anotada.
 - La prueba de 20 páginas partió del PDF y recorrió OCR, traducción, composición, pausa, reanudación y ambas exportaciones. Colocó 19 regiones y conservó un efecto ambiguo con aviso. [Pruebas y mediciones](docs/PRUEBAS.md#recorrido-integral-de-producción)
+- Se verificó la recuperación tras interrumpir el proceso en una prueba de 36 páginas y seis capítulos. La cola se recuperó en pausa, mantuvo el primer PNG intacto y terminó la exportación al reanudar.
+- El resumen de revisión agrupa avisos por causa y abre la página correspondiente con doble clic. Los contadores distinguen las traducciones de las cifras conservadas.
+- Se contrastaron cuatro páginas de una edición publicada de Comixplain con ocho referencias anotadas y diez controles de conservación del dibujo. Se corrigieron falsas detecciones en diagramas, espacios del PDF, texto con resaltado y lecturas horizontales dudosas. [Comparación del cómic](docs/PRUEBAS.md#contraste-con-un-cómic-publicado)
 
 ## Pendiente de validación o desarrollo
 
-- Segunda obra anotada para medir cobertura, calidad comparativa y falsos positivos en efectos artísticos.
+- Ampliar la validación con una obra japonesa autorizada completa y más efectos artísticos. Los ocho controles de Comixplain corresponden a un cómic didáctico en inglés.
 - Validación prolongada de los límites de Windows y del presupuesto de VRAM con diferentes cargas.
 - Mayor cobertura de idiomas secundarios, destinos distintos de español y detección en globos con mezcla de idiomas en la misma línea.
 - Detección semántica de personajes, escenas y onomatopeyas en una obra. Las viñetas y algunos tipos de texto tienen candidatos geométricos. La memoria extrae declaraciones explícitas y requiere notas editoriales para relaciones y escenas complejas.

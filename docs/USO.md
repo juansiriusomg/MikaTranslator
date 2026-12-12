@@ -18,7 +18,7 @@ La obra se lee desde la ubicación que seleccionaste. Conserva allí el archivo 
 
 **Procesadas** cuenta las páginas guardadas. **Validadas** cuenta las que superaron las comprobaciones de Mika o cuya revisión confirmaste. **Pendientes** indica las que aún debe procesar. El encabezado también distingue las páginas en revisión y las que terminaron con error. Muestra la fase, el motor activo cuando está disponible y el tiempo de trabajo. La estimación restante aparece tras al menos tres mediciones de páginas y usa la mediana de las ocho más recientes.
 
-Los recuentos de regiones reflejan etapas distintas. Una región **detectada** se originó en la detección del OCR y una **traducida** tiene texto activo. **Compuestas** cuenta las regiones que aparecen en páginas guardadas. **Recuperadas** identifica composiciones publicadas que utilizaron una vía de recuperación, como un OCR complementario, una máscara alternativa o una recolocación. Algunas regiones quedan en revisión cuando su significado, lectura o edición gráfica siguen siendo inciertos.
+Los recuentos de regiones reflejan etapas distintas. Una región **detectada** procede del OCR. **Traducidas** cuenta las que tienen una traducción activa y excluye las copias automáticas del original, por ejemplo, las cifras conservadas en una tabla. **Compuestas** cuenta las regiones que aparecen en páginas guardadas. **Recuperadas** es la parte de las compuestas que necesitó un OCR complementario, otra máscara o una recolocación. Evita sumar ambas cifras. Algunas regiones quedan en revisión cuando su significado, lectura o edición gráfica siguen siendo inciertos.
 
 ## Cola y pausa
 
@@ -87,6 +87,8 @@ Mika conserva el dibujo cuando la propuesta coincide con el original, cuando det
 
 **Recomponer página** aplica el ajuste actual al interior del globo y la fuente de diálogo Comic Neue, conservando el OCR y la traducción guardados. **Retraducir página** vuelve a pasar los diálogos automáticos por el motor seleccionado y mantiene las correcciones manuales. Si la obra está pausada, **Reanudar** retoma el trabajo pendiente.
 
+Mika usa Comic Neue Bold para diálogos y narración compatibles, incluida la prosa de varios renglones que aparece en globos abiertos sin estilo detectado. Puedes seleccionar otra fuente por región. En papel blanco, la limpieza automática puede retirar una banda gris de resaltado junto con el texto para que el énfasis no quede debajo de otras palabras al cambiar los saltos de línea. Si necesitas conservar ese detalle, usa **Conservar la región original**.
+
 En **Ajustes → Personajes…** puedes vincular varias grafías japonesas con el mismo nombre. El género y el tratamiento son campos independientes. Si se confirma el género pero se deja el tratamiento vacío, Mika usa el nombre sin título. Las fichas pertenecen a la obra seleccionada. Se conservan al reiniciar esa obra y al importar la misma fuente y el mismo rango desde el archivo.
 
 En **Formas de salida** puedes conservar las formas usadas en cada diálogo. Por ejemplo, una identidad con grafías `光, 黒田` puede tener las reglas `光=Hikaru, 黒田=Kuroda`. El campo **Lecturas** admite pares como `光=ひかる`. **Ver apariciones** muestra la página y la evidencia disponible. En una región puedes confirmar **Habla** o **Destinatario** para que el traductor use esa referencia. Al corregir una ficha, Mika vuelve a poner en espera las regiones automáticas que pueden referirse al personaje. Tus traducciones manuales conservan prioridad.
@@ -132,6 +134,8 @@ El selector superior permite elegir **Ligero**, **Equilibrado**, **Máxima calid
 | **OPUS-MT ligero** | Traduce cada región en CPU de japonés o inglés al español, con bajo consumo. Aplica coincidencias exactas del glosario. El contexto narrativo y las alternativas se procesan con GGUF. |
 
 **Modelos instalados…** lista los GGUF locales. **Elegir para traducción** selecciona un modelo de esa lista, mientras que **…** permite buscar un archivo local compatible con llama.cpp y con el formato de traducción. **Restaurar** vuelve a Hy-MT3 1.8B Q4_K_M al aplicar los ajustes. Los cambios de motor y perfil se aplican antes de la siguiente traducción cuando corresponde. La dirección de lectura y el idioma de origen se aplican al OCR pendiente. Con una obra seleccionada, los ajustes de procesamiento se guardan para esa obra. El tema, las notificaciones, el muestreo y la reanudación por recursos son preferencias generales.
+
+Al traducir al español, Mika comprueba si el modelo introdujo formas como «vosotros» o «vuestro». En máxima calidad puede pedir otra traducción con tratamiento de «ustedes» cuando el original y el glosario no piden esas formas. La alternativa se acepta si reduce las advertencias. El voseo singular se conserva.
 
 Puedes activar dos comprobaciones opcionales en **Ajustes**, seguidas de **Aplicar ajustes**.
 

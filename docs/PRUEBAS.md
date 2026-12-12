@@ -47,26 +47,62 @@ $anterior = 'C:\Ruta\actualizacion-integral\Mika Translator'
 
 Para repetir solo los dos casos reparados, añade `--case holdout_colour_sign --case holdout_close_line` al último comando. Para comparar `v0.1.0`, indica una copia de esa revisión en `--engine-root`. `--output` guarda el JSON completo y `--examples` genera comparaciones PNG en un directorio de datos local. Usa destinos nuevos para cada medición. La reconstrucción neuronal utiliza los modelos locales disponibles. [Instalación de modelos](INSTALACION.md)
 
+En la comparación de tipografía, el globo de 88 × 240 px pasó de quedar vacío a admitir letra de 18 px. En el de 145 × 270 px, un diálogo largo pasó de 17 a 23 px. En el control amplio se mantuvieron los 46 px y las palabras completas. El ajuste permite guiones en límites silábicos. La comparación local se encuentra en `.data/benchmarks/rotulacion/comparacion.png`.
+
 ### Recorrido integral de producción
 
-El PDF sintético de 20 páginas se procesó con el perfil automático y sus regiones anotadas. Mika detectó 20 de 20 a IoU ≥ 0,50 y compuso 19. El error de caracteres fue 0 % en el recuento normalizado, que excluye espacios y puntuación. La página restante conservó `ザワザワ`. El OCR recuperó sus cuatro caracteres, pero la escena sintética no establecía si describían un murmullo o inquietud. Otros tres avisos se debieron a palabras latinas aisladas que conservaron un idioma de origen incierto. Sus traducciones se compusieron.
+El PDF sintético de 20 páginas se procesó con el perfil automático y sus regiones anotadas. Mika detectó 20 de 20 a IoU ≥ 0,50 y compuso 19. De las 19, 15 usaron algún mecanismo de recuperación. El error de caracteres fue 0 % en el recuento normalizado, que excluye espacios y puntuación. La página restante conservó `ザワザワ`. El OCR recuperó sus cuatro caracteres, pero la escena sintética no establecía si describían un murmullo o inquietud. Otros tres avisos se debieron a palabras latinas aisladas que conservaron un idioma de origen incierto. Sus traducciones se compusieron. El resultado fue de 16 páginas completadas y 4 con avisos.
 
 Se comprobó la primera página antes de terminar la obra. Tras pausar y reanudar, conservó su PNG byte a byte. El SHA‑256 del PDF de entrada permaneció idéntico. PDFium abrió las 20 páginas del PDF exportado y el CBZ pasó el control de sus entradas. PLaMo 2B tradujo el japonés y Hy‑MT3 el inglés. Los modelos de reconstrucción se usaron en recortes. El banco comprobó las conexiones locales a lo largo de ambas ejecuciones.
 
 | Etapa | Tiempo | RAM disponible inicial / mínima / final | VRAM libre inicial / mínima / final | Pico RSS muestreado |
 | --- | ---: | ---: | ---: | ---: |
-| Primera página y pausa | 16,11 s | 7.856 / 5.967 / 7.895 MiB | 2.830 / 1.407 / 2.830 MiB | 1.990 MiB |
-| Reanudación y resto de la obra | 111,48 s | 7.893 / 5.468 / 7.880 MiB | 2.830 / 1.396 / 2.820 MiB | 2.437 MiB |
+| Primera página y pausa | 8,94 s | 6.038 / 4.251 / 6.162 MiB | 2.843 / 1.421 / 2.845 MiB | 1.983 MiB |
+| Reanudación y resto de la obra | 97,56 s | 6.163 / 3.864 / 6.136 MiB | 2.845 / 1.419 / 2.886 MiB | 2.451 MiB |
 
-La ejecución midió 127,59 s entre las dos etapas. Las medidas de RAM corresponden a memoria disponible en Windows y el RSS incluye los procesos propios del banco. Las métricas describen estas 20 páginas.
+La ejecución midió 106,50 s entre las dos etapas. Las medidas de RAM corresponden a memoria disponible en Windows y el RSS incluye los procesos propios del banco. La mayor caída de VRAM libre al comparar el inicio de cada etapa con su mínimo fue de 1.426 MiB. Es una medida del equipo completo y puede incluir otras aplicaciones. Las métricas describen estas 20 páginas.
+
+En una prueba separada de 36 páginas sintéticas en seis capítulos se interrumpió el proceso después de publicar la primera página. Al abrir de nuevo, la cola quedó en pausa, la página conservó exactamente sus bytes y el trabajador completó el PDF de 36 páginas tras reanudar. El recorrido tomó 54,42 s, de los que 47,70 s correspondieron a la reanudación. Sigue pendiente una prueba de varias horas.
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m tests.quality_workflow '.data/validacion-nueva' --suite all
+.\.venv\Scripts\python.exe -X utf8 -m tests.long_recovery --pages 36
 ```
 
-La suite de la rama pasó 183 pruebas automatizadas. En una reconstrucción nativa de LaMa, un recorte de 850 × 236 px obligó a cruzar el límite de un mosaico de 512 px. Sobre la tinta anotada, el error absoluto medio bajó de 140,65 a 11,48 y ningún píxel exterior a la máscara cambió. La operación tomó 23,09 s y registró 536 MiB de RSS máximo. El banco compara con un fondo limpio conocido. Ejecuta `python -m tests.quality_reconstruction --wide` para repetir esa prueba.
+La suite completa del código `26f724e` pasó 211 pruebas automatizadas en 102,403 s. El recorrido de 20 páginas se realizó antes del último ajuste de relectura y tratamiento plural del inglés. La última ejecución sobre el cómic publicado ya incluyó esos cambios.
+
+En una reconstrucción nativa de LaMa, un recorte de 850 × 236 px obligó a cruzar el límite de un mosaico de 512 px. Sobre la tinta anotada, el error absoluto medio bajó de 140,65 a 11,48 y ningún píxel exterior a la máscara cambió. La operación tomó 23,09 s y registró 536 MiB de RSS máximo. El banco compara con un fondo limpio conocido. Ejecuta `python -m tests.quality_reconstruction --wide` para repetir esa prueba.
 
 La rama de producción también arrancó mediante `INICIAR.bat` en una sesión Qt fuera de pantalla. `REPARAR.bat` reinstaló las dependencias fijadas y `DIAGNOSTICO.bat -VerifyModel` confirmó PLaMo, Comic Text Detector, MI‑GAN y LaMa. El SHA‑256 de la biblioteca aislada de validación coincidió antes y después de la reparación.
+
+### Contraste con un cómic publicado
+
+Se analizaron las páginas físicas 3 a 6 de *Central Tendency*, de [Comixplain](https://www.comixplain.cc/), con la edición española como referencia humana. © 2025 Comixplain Team, University of Applied Sciences St. Pölten. Ilustraciones de Magdalena y Alena Boucher. Traducción española de referencia de Yhonatan Jesus Iquiapaza. Las comparaciones muestran recortes de la edición inglesa con traducción y rotulación automáticas de Mika bajo [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). [Ediciones originales](https://github.com/fhstp/comixplain/tree/09a8ac7e4aa0feb833753333a622bb9814d4dd6b/Comixplain_Editions/Central%20Tendency)
+
+Se repitió el recorrido desde el PDF con el mismo manifiesto, una biblioteca nueva por ejecución y Hy‑MT3 en Vulkan. La primera columna de resultados corresponde a la primera prueba de este cómic durante el desarrollo de producción. La muestra tiene ocho zonas anotadas elegidas para detectar errores concretos y se usó para ajustar el programa. Los resultados no estiman la cobertura de un manga nuevo.
+
+| Medición | Primera pasada | Última pasada |
+| --- | ---: | ---: |
+| Detecciones con intersección sobre unión (IoU) de al menos 0,50 | 5/8 | 7/8 |
+| Lecturas alfanuméricas exactas de la región más próxima | 5/8 | 7/8 |
+| Traducciones colocadas con IoU de al menos 0,50 | 3/8 | 6/8 |
+| Zonas de control gráfico idénticas al original | 0/10 | 10/10 |
+| Páginas con advertencias | 4/4 | 4/4 |
+| Tiempo del trabajador | 363,94 s | 112,66 s |
+
+La inspección del PDF confirmó siete textos de referencia visibles en español. El suspiro quedó legible con una caja que solo alcanzó 0,336 de IoU. El rótulo manuscrito del peso permaneció en inglés. Se corrigió «modo» por «moda» en la definición estadística, se recuperó un globo breve tras dos lecturas coincidentes y se pudo rotular un párrafo que tenía una línea resaltada. En esta última intervención el gris se sustituye por el blanco del papel. Los diez recortes de control cubren logotipos, rostros, cifras y trazos que la primera pasada alteraba. En los PNG finales, las diferencias con el original quedaron dentro de las cajas registradas de máscaras y texto. La comprobación no certifica cada píxel dentro de esas cajas.
+
+En toda la muestra, el estudio contó **208 detecciones, 70 traducciones activas, 57 compuestas y 42 recuperadas**. Las recuperadas forman parte de las 57. De las 13 traducciones pendientes de colocar, 7 quedaron sin máscara segura, 5 chocaban con otras regiones y 1 necesitaba otra fuente. Se protegieron 118 regiones de medidas, fórmulas o cifras. Las copias automáticas iguales al original tampoco aumentan el contador de traducciones. Estos datos no son comparables directamente con el recuento histórico de 74 páginas.
+
+En la última prueba la RAM disponible pasó de 6.194 a un mínimo de 4.251 MiB y terminó en 6.252 MiB. El pico de RSS muestreado fue de 1.979 MiB. La VRAM libre pasó de 2.839 a un mínimo de 1.462 MiB y terminó en 2.890 MiB. Los tiempos varían con la actividad del equipo. El SHA‑256 de entrada se mantuvo, las cuatro páginas se exportaron a PDF y CBZ y ninguna terminó con error.
+
+Persisten omisiones en encabezados de tablas, rótulos manuscritos y texto entremezclado con dibujos. La revisión del tratamiento plural corrigió «vosotros» por «ustedes» en una intervención, pero el giro «usen ustedes mismos» quedó poco natural. En otro diálogo el modelo escribió «datos» en lugar de «manzanas». Los controles de composición miden presencia y posición. La fidelidad lingüística requiere una evaluación separada.
+
+La muestra local está en `.data/validacion-licenciada/`. Contiene `ATRIBUCION.md`, los dos PDF, el manifiesto con las huellas y los informes de cada prueba. Los recortes se encuentran en `inspeccion/pasada-07/comparacion.png` y las mediciones por zona en `prueba-mika-07/control-pixeles.json`. Estos archivos se mantienen fuera de Git. Con la muestra disponible puede repetirse el recorrido usando una carpeta de salida nueva.
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 -m tests.quality_workflow '.data/validacion-licenciada/otra-prueba' --manifest '.data/validacion-licenciada/muestra.json'
+```
 
 ## Medición en Windows con el equipo en uso
 
