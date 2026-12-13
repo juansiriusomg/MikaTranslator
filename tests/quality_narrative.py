@@ -63,7 +63,7 @@ class Meter:
                 'min_vram':min((x['vram_free'] for x in self.samples if x['vram_free'] is not None), default=None)}
 
 
-def measure(path, director='2B', editor='4B', *, director_only=False):
+def measure(path, director='2B', editor='4B', *, director_only=False, editorial_only=False):
     path.mkdir(parents=True, exist_ok=True)
     ordered = [[dict(id=f'r{i+1}', original=t, language='ja', kind='dialogue') for i,(t,*_) in enumerate(lines)]
                for _,lines in SCENES]
@@ -72,7 +72,7 @@ def measure(path, director='2B', editor='4B', *, director_only=False):
         module = Path(__file__).resolve()
         files = [module, *(module.parents[1]/'app'/name for name in
                   ('semantic_editor.py','scene_director.py','translation.py','scene_model.py','narrative.py',
-                   'language_checks.py','japanese.py','worker.py'))]
+                   'language_checks.py','japanese.py','worker.py','scene_checks.py'))]
         fingerprint = digest([SCENES, SAMPLES, director, editor, [f.read_text(encoding='utf8') for f in files]])
         if file.exists():
             previous = json.loads(file.read_text(encoding='utf8'))
@@ -144,13 +144,15 @@ def measure(path, director='2B', editor='4B', *, director_only=False):
     if director_only:
         run('director',director,lambda e,m:[plan_scene(e, n, group) for n,group in enumerate(ordered,1)])
         return
-    results['A'] = run('A',None,lambda e,m:translate(e,m,'A'))
-    results['B'] = run('B',None,lambda e,m:translate(e,m,'B'))
+    if not editorial_only:
+        results['A'] = run('A',None,lambda e,m:translate(e,m,'A'))
+        results['B'] = run('B',None,lambda e,m:translate(e,m,'B'))
     plans = run('director',director,lambda e,m:[plan_scene(e, n, group) for n,group in enumerate(ordered,1)])
     results['C'] = run('C',None,lambda e,m:translate(e,m,'C',plans))
-    results['D'] = run('D',editor,lambda e,m:revise(e,m,results['B']))
+    if not editorial_only:
+        results['D'] = run('D',editor,lambda e,m:revise(e,m,results['B']))
     results['E'] = run('E',editor,lambda e,m:revise(e,m,results['C']))
-    controls = run('controles',editor,inject)
+    controls = run('controles',editor,inject) if not editorial_only else None
     scores = {}
     for label,pages in results.items():
         tests = []
@@ -160,20 +162,21 @@ def measure(path, director='2B', editor='4B', *, director_only=False):
                 passed = bool(re.search(needed,quote,re.I) and not re.search(forbidden,quote,re.I))
                 tests.append({'scene':name,'id':region['id'],'pass':passed,'text':quote})
         scores[label] = {'count':sum(t['pass'] for t in tests),'total':len(tests),'tests':tests}
-    scores['bilingual'] = [row['translation'] for row in controls]
+    if controls is not None:
+        scores['bilingual'] = [row['translation'] for row in controls]
     (path/'summary.json').write_text(json.dumps(scores,ensure_ascii=False,indent=2),encoding='utf8')
     print({k:v['count'] for k,v in scores.items() if k!='bilingual'})
-    score_discourse(path)
+    score_discourse(path,results.keys())
 
 
-def score_discourse(path):
+def score_discourse(path,stages='ABCDE'):
     """Separate checks for dependencies between turns. Never pass these rules to inference."""
     def test(name, text, expected, rejected='(?!)'):
         return {'criterion':name,'text':text,'pass':bool(re.search(expected,text,re.I)
                                                         and not re.search(rejected,text,re.I))}
 
     scores = {}
-    for stage in 'ABCDE':
+    for stage in stages:
         rows = json.loads((path / f'{stage}.json').read_text(encoding='utf8'))['data']
         key, interruption, dispute, arrival = [[row['translation'] for row in group] for group in rows]
         checks = [
@@ -203,9 +206,10 @@ if __name__ == '__main__':
     cli.add_argument('--director',choices=['2B','4B'],default='2B')
     cli.add_argument('--score-only',action='store_true')
     cli.add_argument('--director-only',action='store_true')
+    cli.add_argument('--editorial-only',action='store_true',help='Repeat just director, C and E.')
     args = cli.parse_args()
     lower_priority()
     if args.score_only:
-        score_discourse(args.directory)
+        score_discourse(args.directory,'CE' if args.editorial_only else 'ABCDE')
     else:
-        measure(args.directory,args.director,args.editor,director_only=args.director_only)
+        measure(args.directory,args.director,args.editor,director_only=args.director_only,editorial_only=args.editorial_only)

@@ -84,6 +84,71 @@ class Answers:
 
 
 class SceneContractTests(unittest.TestCase):
+    def test_faithful_label_does_not_veto_confirmed_local_changes_or_invite_rewrites(self):
+        from app.scene_checks import localized_difference
+        self.assertTrue(localized_difference('Pásalo a Leo.', 'Pásala a Leo.'))
+        self.assertTrue(localized_difference('Cierra el techo.', 'Cierra la ventana.'))
+        self.assertFalse(localized_difference('Qué considerado.', 'Te lo agradezco.'))
+        self.assertFalse(localized_difference('Dámelo.', 'Rómpelo.'))
+        self.assertFalse(localized_difference('Sí, vamos.', '¡Sí, vamos!'))
+        self.assertFalse(localized_difference('Nunca te marches.', 'Te marches.'))
+        row = line('a','Pass it to Leo.', 'Pásalo a Leo.')
+        for better in (True, False):
+            model = Mock(model_path=Path('test.gguf'))
+            def answer(task,instructions,data,*args,**kwargs):
+                if task=='review':
+                    return {'1':dict(source_quote='Pass it', meaning_es='Pásala a Leo.',
+                                     issue='faithful',action='keep')}
+                self.assertEqual(task,'compare')
+                proposed = 'A' if data['options']['1']['A']=='Pásala a Leo.' else 'B'
+                return {'1':dict(quote='Pass it',better=proposed if better else 'tie')}
+            model.ask.side_effect = answer
+            report = review_batch(model,[row],{},review_flags,context=['The parcel arrived.'])['a']
+            self.assertEqual(report['translation'],'Pásala a Leo.' if better else row['translation'])
+
+    def test_unsupported_speech_acts_are_hidden_from_the_translator(self):
+        from app.scene_director import apply_scene
+        rows = [line('a', 'Where is Mio?'), line('b', 'I am sorry.'),
+                line('c', 'これが地図だ。',language='ja'), line('d', 'Please come back.')]
+        model = Answers()
+        model.cast = {r['original']:dict(intent=intent) for r,intent in
+                      zip(rows, ('refusal','request','refusal','request'),strict=True)}
+        scene = plan_scene(model,1,rows)
+        apply_scene(scene,rows)
+        self.assertEqual([r['scene_line']['intent'] for r in rows], ['question','unknown','unknown','request'])
+        self.assertEqual(rows[0]['scene_line']['intent_candidate'],'refusal')
+        self.assertFalse(rows[1]['scene_hints'])
+        self.assertFalse(rows[2]['scene_hints'])
+
+    def test_third_party_shift_needs_a_quoted_reading_and_an_independent_vote(self):
+        from app.scene_checks import disputed_person
+        topic = dict(name='Rin', evidence='凛（りん）はどこ')
+        row = line('a','公園にいるよ。','Te espero en el parque.', language='ja',
+                   scene_line=dict(topic=topic,evidence='公園',source='公園にいるよ。'))
+        for text in ('Voy a buscarte.', 'Te está esperando.', 'Voy contigo.'):
+            self.assertTrue(disputed_person(row,text))
+        self.assertFalse(disputed_person(row | {'original':'君を待っているよ。'}, 'Te espera.'))
+        self.assertFalse(disputed_person(row | {'recipient_id':'p1'}, 'Te espera.'))
+        self.assertFalse(disputed_person(row,'Rin está en el parque.'))
+        initial = {'1':dict(source_quote='公園',meaning_es=row['translation'],issue='faithful',action='keep')}
+        blind = {'1':dict(quote='公園',referent='third_party',spanish='Rin está en el parque.')}
+        for agrees in (True,False):
+            model = Mock(model_path=Path('test.gguf'))
+            def answer(task, instructions, data, *args, **kwargs):
+                if task == 'review':
+                    return initial.copy()
+                if task == 'referents':
+                    self.assertNotIn(row['translation'],str(data))
+                    return blind
+                self.assertEqual(task,'compare')
+                option = 'A' if data['options']['1']['A']==blind['1']['spanish'] else 'B'
+                return {'1':dict(quote='公園',better=option if agrees else 'neither')}
+            model.ask.side_effect = answer
+            report = review_batch(model,[row],{},review_flags)['a']
+            self.assertEqual(report['verified'],agrees)
+            self.assertEqual(report['translation'],blind['1']['spanish'] if agrees else row['translation'])
+        self.assertFalse(review_batch(Answers(),[row],{},review_flags,recheck=False)['a']['verified'])
+
     def test_ambiguous_labels_need_nearby_independent_evidence(self):
         from app.imaging import _contextual_latin_labels
         label = line('tag', 'NEXT FERRY', language='unknown', kind='art_text',

@@ -298,13 +298,14 @@ def _run_review(work, page, options, engine, reports, context, glossary, diagnos
         group = groups.pop(0)
         near = originals(context, number, group)
         try:
-            records = review_batch(engine, group, glossary, review_flags, context=near)
+            records = review_batch(engine, group, glossary, review_flags, context=near,
+                                   recheck=options.get('editorial_retries',1)>0)
             more = [r for r in group if records[r['id']]['decision']=='context']
             if more and options.get('editorial_retries',1)>0:
                 quotes = relevant_evidence(work.store.scene_history(work.identifier,number),
                                            [r['original'] for r in more])
                 if quotes:
-                    records.update(review_batch(engine,more,glossary,review_flags,context=quotes+near))
+                    records.update(review_batch(engine,more,glossary,review_flags,context=quotes+near,recheck=False))
         except TranslationError as error:
             if len(group)>1 and engine.pid:
                 half = len(group)//2

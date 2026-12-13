@@ -4,6 +4,7 @@ import re
 from .language_checks import comparable, japanese_review_flags, matching_terms, missing_negation, term_present
 
 from .narrative import source_with_readings
+from .scene_checks import disputed_person, localized_difference, reconsider_people
 from .scene_director import TEXT, digest, split_translation
 from .scene_model import enum, record
 
@@ -103,7 +104,7 @@ def safe_candidate(region, text, glossary, checks, *, concise=False):
     if 'さん' in source and re.search(r'\bseñor(?:ita|a)?\b', text, re.I) and not re.search(
             r'\bseñor(?:ita|a)?\b', before, re.I):
         return False
-    if missing_negation(source, text) or japanese_review_flags(source, text):
+    if missing_negation(source, text) or japanese_review_flags(source, text) or disputed_person(region,text):
         return False
     return not checks(source, text, matching_terms(glossary, source))
 
@@ -125,7 +126,7 @@ def line_payload(region, glossary):
     return info
 
 
-def review_batch(model, regions, glossary, checks, *, context=(), concise=False):
+def review_batch(model, regions, glossary, checks, *, context=(), concise=False, recheck=True):
     """Evaluate one complete sentence per turn, including joined pairs with distinct output IDs."""
     units, pairs = [], {}
     for region in regions:
@@ -143,7 +144,7 @@ def review_batch(model, regions, glossary, checks, *, context=(), concise=False)
                 unit['name_evidence'] = link['protected']
             units.append(unit)
         pairs[token].append(region)
-    reports = _review_units(model, units, glossary, checks, context=context, concise=concise)
+    reports = _review_units(model, units, glossary, checks, context=context, concise=concise, recheck=recheck)
     for pair in pairs.values():
         report = reports[pair[0]['id']]
         link = pair[0]['continuity']
@@ -159,7 +160,7 @@ def review_batch(model, regions, glossary, checks, *, context=(), concise=False)
     return reports
 
 
-def _review_units(model, regions, glossary, checks, *, context=(), concise=False):
+def _review_units(model, regions, glossary, checks, *, context=(), concise=False, recheck=True):
     index = {str(n): r for n, r in enumerate(regions, 1)}
     data = {k: line_payload(r, glossary) for k,r in index.items()}
     nearby = list(context)[:5]
@@ -169,6 +170,8 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
         'If impossible keep the current draft with issue=faithful.')
     results = model.ask('concise' if concise else 'review', instructions, {'conversation': data, 'context': nearby},
                         record(**{i:JUDGMENT for i in index}), limit=min(1200, 160+len(index)*165))
+    if recheck and not concise:
+        reconsider_people(model,index,results,nearby)
     reports, candidates, comparisons = {}, {}, {}
     for key, r in index.items():
         item, source, draft = results[key], data[key]['source'], data[key]['draft']
@@ -181,9 +184,16 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
         if not grounded(evidence, source):
             report.update(decision='uncertain', reason='evidence')
             continue
-        proposal = (r.get('alternative') or '') if action == 'alternative' else item['meaning_es'].strip()
+        proposal = item['meaning_es'].strip()
+        if action == 'alternative':
+            if r.get('alternative'):
+                proposal = r['alternative']
+            else:
+                report['decision'] = action = 'correct'
         identical = comparable(proposal) == comparable(draft)
         sound = safe_candidate(r, draft, glossary, checks)
+        if disputed_person(r,draft):
+            report['category'] = 'reference'
         if identical and sound and action == 'keep' and category == 'faithful':
             report.update(decision='keep', category='faithful', verified=True)
             continue
@@ -218,11 +228,13 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
             report['candidate'] = proposal
             if (choice['better'] == target and grounded(choice['quote'], data[key]['source'])
                     and (concise or not sound or report['category'] != 'faithful'
+                         or localized_difference(data[key]['draft'],proposal)
                          or report['decision'] in ('correct','alternative'))):
                 report.update(translation=proposal, verified=True, decision='alternative' if report['decision']=='alternative'
                               else 'correct', category='meaning' if report['category']=='faithful' else report['category'])
             elif sound and choice['better'] in ('A','B','tie') and grounded(choice['quote'], data[key]['source']):
-                report.update(decision='keep', reason='previous_preferred', verified=True)
+                reason = 'broad_rewrite' if choice['better'] == target else 'previous_preferred'
+                report.update(decision='keep', reason=reason, verified=True)
             else:
                 report.update(decision='uncertain', reason='no_consensus')
     return reports

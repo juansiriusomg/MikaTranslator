@@ -84,6 +84,12 @@ def configure_fonts(app):
     if 'Segoe UI' not in families:
         loaded = QFontDatabase.addApplicationFont(str(fonts / 'segoeui.ttf'))
         families.update(QFontDatabase.applicationFontFamilies(loaded))
+    # Some Qt platforms enumerate only the primary Latin font. Use an installed
+    # Japanese family for the OCR, evidence and memory panels in that case.
+    if not families.intersection({'Yu Gothic', 'Yu Gothic UI', 'MS Gothic', 'Meiryo', 'Noto Sans CJK JP'}):
+        for face in ('YuGothM.ttc', 'msgothic.ttc', 'meiryo.ttc'):
+            if (fonts / face).is_file() and QFontDatabase.addApplicationFont(str(fonts / face)) >= 0:
+                break
     if 'Segoe UI' in families:
         app.setFont(QFont('Segoe UI', 10))
 

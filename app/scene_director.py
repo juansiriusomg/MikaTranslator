@@ -6,6 +6,7 @@ import json
 import re
 
 from .narrative import cues, observations, source_with_readings
+from .scene_checks import calibrate_intent
 from .scene_model import enum, record
 
 TEXT = {'type': 'string'}
@@ -23,7 +24,11 @@ INSTRUCTIONS = (
     'make that person the speaker or the listener. Leave both blank unless explicitly identified. '
     'Look for a syntactically incomplete line and its continuation, especially paired ellipses. '
     'continuation means a sentence fragment by the SAME speaker completing the previous fragment, '
-    'reply means a different turn. Never merge a reply. Use unknown where ambiguous.'
+    'reply means a different turn. Never merge a reply. Use unknown where ambiguous. '
+    'For intent use statement for a normal observation, question for asking, answer for a response, '
+    'request for asking someone to act, refusal only for explicitly declining, threat only for threatened harm, '
+    'farewell, surprise, sarcasm, narration or sound if clear, otherwise unknown. Use neutral emotion unless '
+    'there is evidence of anger, relief, fear, sadness, joy or confusion. A name alone is not a relationship.'
 )
 
 
@@ -128,6 +133,7 @@ def plan_scene(model, number, regions, *, nearby=(), characters=(), notes=(), fa
             line[role] = fixed or (name if valid and anchored and len(name)<=48 else '')
             if line[role] and line[role] not in scene['characters']:
                 scene['characters'].append(line[role])
+        calibrate_intent(line)
         line['uncertain'] |= not line['speaker'] or line['intent'] == 'unknown'
         if line['follows']=='new_scene' or re.search(r'私|僕|俺|あなた|お前|君[はが]',line['source']):
             topic = None
@@ -139,6 +145,9 @@ def plan_scene(model, number, regions, *, nearby=(), characters=(), notes=(), fa
         elif topic and valid and i-topic['position']<=3 and not re.search(r'[はが]',line['source']):
             line['topic'] = topic
         scene['lines'][r['id']] = line
+    relation = scene['inferences'].get('relationship')
+    if relation and (relation in scene['characters'] or relation in cast):
+        scene['inferences'].pop('relationship')
     if not any(row['evidence'] for row in scene['lines'].values()):
         scene['inferences'].clear()
     return scene
@@ -165,7 +174,8 @@ def apply_scene(scene, regions):
         region['scene_line'] = line
         if not line['evidence']:
             continue
-        hints = [scene['inferences'].get('event', ''), scene['inferences'].get('reference', '')]
+        hints = [item for item in (scene['inferences'].get('event'),scene['inferences'].get('reference'))
+                 if item and item not in line['source']]
         if line['intent'] not in ('statement', 'unknown'):
             hints.append(line['intent'])
         if line['speaker'] and line['listener']:
