@@ -80,6 +80,9 @@ class AutomaticCompositionTests(unittest.TestCase):
             root = Path(folder)
             source = root/'input.png'
             with Image.new('RGB', (400, 310), 'white') as image:
+                draw = ImageDraw.Draw(image)
+                draw.ellipse((36,36,364,266),fill='white',outline='black',width=4)
+                draw.text((200,147),'Hi',fill='black',font_size=54,anchor='mm')
                 image.save(source)
             store = Store(root/'library')
             identifier, _ = store.add(source, imaging.inspect_source(source), {'mode':'quality'})
@@ -96,10 +99,11 @@ class AutomaticCompositionTests(unittest.TestCase):
             self.assertEqual(pending['phase'], 'translated')
             self.assertEqual(pending['regions'], [region])
             self.assertIsNone(pending['translated_image'])
-            with Image.new('RGB', (400, 310), 'white') as composed, patch.object(imaging, 'render_page',
-                                                                                return_value=(composed, [])):
-                worker.render(pending)
-            self.assertEqual(store.page(identifier,1)['phase'], 'done')
+            worker.render(pending)
+            result = store.page(identifier,1)
+            self.assertEqual(result['phase'], 'done', result['warnings'])
+            self.assertEqual([r['region_id'] for r in result['diagnostics']['render']], ['r1'])
+            self.assertTrue(result['diagnostics']['supervision']['exact_layers'])
             self.assertEqual(store.page(identifier,1)['regions'], [region])
 
     def test_recovery_requeues_only_once_before_publishing_current_page(self):

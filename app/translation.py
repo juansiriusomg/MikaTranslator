@@ -673,6 +673,9 @@ class _LlamaServer:
                 return device, self.vram_floor + max(0, int(budget) - free)
         return None
 
+    def _media_options(self):
+        return ["--no-mmproj"]
+
     def _start(self, executable: Path, device: str | None, fit_target: int = 0) -> None:
         if not executable.is_file():
             raise TranslationError(f"El instalador debe preparar el motor en {executable.parent.name}.")
@@ -684,7 +687,7 @@ class _LlamaServer:
         command = [
             str(executable), "-m", str(self.model_path), "--alias", self._alias,
             "--host", "127.0.0.1", "--port", str(self._port), "--api-key", self._key,
-            "--offline", "--no-webui", "--no-agent", "--no-mmproj", "--reasoning", "off",
+            "--offline", "--no-webui", "--no-agent", *self._media_options(), "--reasoning", "off",
             "--no-context-shift", "-np", "1", "-cram", "0",
             "-c", str(self.context_tokens), "-t", str(self.threads), "-tb", str(self.threads),
             "-b", "128", "-ub", "64", "--device", device or "none", "--split-mode", "none",

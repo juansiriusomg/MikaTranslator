@@ -26,6 +26,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from .balloon_geometry import (eligible_proposal, geometry_proposals, minimum_font, optical_centers,
+                               plan_groups, trim_spurs)
 from .text_coverage import art_candidates, fragment_row, overlap
 
 
@@ -2208,9 +2210,15 @@ def _local_color_enclosure(image, box, glyphs):
 
 
 def _balloon_space(image: Image.Image, box: Box, glyphs: list[Box], neighbors: list[Box], enclosures, scale,
-                   *, clip_neighbors: bool = False, allow_color: bool = False):
+                   *, clip_neighbors: bool = False, allow_color: bool = False, proposals=None):
     shape = _matching_enclosure([box, *glyphs], scale, enclosures)
     colour = None
+    polarity = None
+    if shape is None and proposals:
+        secondary = eligible_proposal(proposals, box, glyphs, scale)
+        if secondary:
+            enclosure, contour, polarity = secondary
+            shape = enclosure, contour, "dialogue"
     if shape is None:
         if not allow_color or (local := _local_color_enclosure(image, box, glyphs)) is None:
             return None
@@ -2230,6 +2238,8 @@ def _balloon_space(image: Image.Image, box: Box, glyphs: list[Box], neighbors: l
     margin = max(5, round(min(width, height) * 0.07))
     edge_distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)[1:-1, 1:-1]
     interior = edge_distance >= margin
+    if proposals is not None:
+        interior = trim_spurs(interior, edge_distance)
     core = cv2.moments((edge_distance >= 0.72 * float(edge_distance.max())).astype(np.uint8), binaryImage=True)
     if not core["m00"]:
         return None
@@ -2244,12 +2254,27 @@ def _balloon_space(image: Image.Image, box: Box, glyphs: list[Box], neighbors: l
 
     # Reserve details in the balloon outside the text that OCR actually found.
     with image.crop(bounds) as patch:
-        if colour is None:
+        if polarity == 'dark':
+            background = np.asarray(patch.convert("L")) <= 58
+        elif colour is None:
             background = np.asarray(patch.convert("L")) >= 185
         else:
             background = np.max(np.abs(np.asarray(patch, dtype=np.int16) - colour), axis=2) <= 26
+        if proposals is not None and colour is None:
+            # Yellow or pastel details can be as bright as white paper. When
+            # there is a dominant fill, protect deviations in every RGB channel.
+            step = max(1, math.ceil(math.sqrt(width * height / 8_000)))
+            rgb = np.asarray(patch.convert('RGB'))
+            paper = rgb[::step, ::step][(interior & background)[::step, ::step]]
+            if len(paper) >= 32:
+                dominant = np.median(paper, axis=0).astype(int)
+                if np.mean(np.max(np.abs(paper - dominant), axis=1) <= 24) >= .70:
+                    background &= cv2.inRange(rgb, tuple((dominant-24).tolist()),
+                                              tuple((dominant+24).tolist())) != 0
     for left, top, right, bottom in glyphs:
         background[max(0, top - y0):bottom - y0, max(0, left - x0):right - x0] = True
+    if proposals is not None:
+        background = cv2.erode(background.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
     return bounds, interior & background, kind, center
 
 
@@ -2346,35 +2371,62 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
     center_x, center_y = center[0] + dx, center[1] + dy
     if not (0 <= center_x < width and 0 <= center_y < height):
         return None
-    row_widths = _centered_row_widths(interior, center_x)
-    maximum = min(160, max(12, round(min(width, height) * 0.45)))
-    minimum = min(maximum, max(12, min(24, round(min(image_size) * 0.01))))
+    manual = any((requested_size, dx, dy, region.get("manual"), region.get("manual_translation")))
+    advanced = not manual and bool(region.get("_automatic_layout"))
+    minimum = minimum_font(region, image_size, bounds)
+    maximum = min(160, max(minimum, round(min(width, height) * .45)))
     italic = bool(region.get("italic"))
-    path = _select_font(text, target_language, str(region.get("font_path") or ""),
+    path = _select_font(text, target_language, str(region.get("font_path") or region.get("editorial_font") or ""),
                         comic=kind in ("dialogue", "narration"), italic=italic)
-    shear = italic and Path(path).name != "ComicNeue-BoldItalic.ttf"
+    shear = italic and "italic" not in Path(path).name.lower()
     probe = "".join(dict.fromkeys(ch for ch in text if not ch.isspace()))
     draw = ImageDraw.Draw(Image.new("L", (1, 1)))
+    centers = [(center_x, center_y)]
+    if advanced:
+        centers = optical_centers(interior, center)
+        if not centers:
+            return None
+        # Smooth ellipses need only one centre. Open/obstructed and lobed shapes
+        # use maxima and width plateaus rather than a fixed offset grid.
+        if centers[0] == center and len(centers)>1:
+            reflected = cv2.flip(interior.astype(np.uint8), -1)
+            if np.mean(interior != reflected) < .025 and interior[center_y, center_x]:
+                centers = centers[:1]
+    columns = {}
+    for cx, _ in centers:
+        if cx not in columns:
+            columns[cx] = _centered_row_widths(interior, cx)
+    maximum_width = max(int(row.max()) for row in columns.values())
+    stroke = 1 if region.get("bold") or region.get("outline") else 0
 
     def hyphenation():
         language = target_language.lower().replace("_", "-").partition("-")[0]
-        if language != "es" or requested_size or dx or dy or region.get("manual") or _CJK_GLYPH.search(text):
+        if language != "es" or manual or _CJK_GLYPH.search(text):
             return None
         from .balloon_wrap import spanish_breaks
 
-        protected = {word.casefold() for entry in region.get("name_evidence") or ()
-                     for word in entry.get("display", "").split()}
-        return spanish_breaks(paragraphs, protected)
+        protected = [entry["display"] for entry in region.get("name_evidence") or ()
+                     if isinstance(entry, dict) and entry.get("display")]
+        extra = region.get("protected_words") or ()
+        protected.extend([extra] if isinstance(extra, str) else extra)
+        # Avoid expanding isolated all-caps names embedded in mixed-case prose.
+        return spanish_breaks(paragraphs, protected, uppercase=text.isupper())
+
+    @lru_cache(maxsize=64)
+    def metrics(size):
+        font = _font(size, path)
+        _, probe_top, _, probe_bottom = draw.textbbox((0, 0), probe, font=font, stroke_width=stroke)
+        full_width = sum(font.getlength(line) for line in paragraphs)
+        glyph_height = math.ceil(probe_bottom - probe_top) + 2
+        leading = math.ceil(draw.multiline_textbbox((0, 0), f"{probe}\n{probe}", font=font, spacing=0,
+                                                    stroke_width=stroke)[3] - probe_bottom)
+        return font, glyph_height, leading, full_width
 
     def layout_at_size(size, pieces, limits, hyphens=frozenset()):
-        font = _font(size, path)
+        font, glyph_height, advance, full_width = metrics(size)
         spacing = max(2, size // 8)
-        stroke = 1 if region.get("bold") or region.get("outline") else 0
-        _, probe_top, _, probe_bottom = draw.textbbox((0, 0), probe, font=font, stroke_width=stroke)
-        glyph_height = math.ceil(probe_bottom - probe_top) + 2
-        leading = math.ceil(draw.multiline_textbbox((0, 0), f"{probe}\n{probe}", font=font, spacing=spacing,
-                                                    stroke_width=stroke)[3] - probe_bottom)
-        full_width = sum(font.getlength(line) for line in paragraphs)
+        if full_width * .87 > maximum_width * min(len(pieces), 12, 1 + (height-glyph_height)//max(1, advance)):
+            return None
 
         @lru_cache(maxsize=None)
         def measure(start, stop):
@@ -2383,26 +2435,50 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
                 line += "-"
             return line, float(font.getlength(line))
 
-        for count in range(len(paragraphs), min(len(pieces), 12) + 1):
-            block_height = glyph_height + (count - 1) * leading
-            if block_height > height:
-                break
-            top = center_y - block_height // 2
-            capacities = _line_capacities(row_widths, top, glyph_height, leading, count)
-            reserve = 2 + 2 * stroke + (math.ceil(block_height * 0.18) if shear else 0)
-            widths = [max(0, capacity - reserve) for capacity in capacities]
-            if len(widths) != count or sum(widths) < full_width * 0.88:
-                continue
-            wrapped = _balanced_lines(pieces, limits, widths, measure, full_width / count, hyphens=hyphens)
-            if not wrapped:
-                continue
-            l, t, r, b = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=spacing, align="center", stroke_width=stroke)
+        if any(measure(i, i+1)[1] > maximum_width for i in range(len(pieces)) if i+1 not in hyphens):
+            return None
+        candidates = []
+        spacings = (spacing, max(1, size//16)) if advanced else (spacing,)
+        for gap in dict.fromkeys(spacings):
+            leading = advance + gap
+            for count in range(len(paragraphs), min(len(pieces), 12) + 1):
+                block_height = glyph_height + (count - 1) * leading
+                if block_height > height:
+                    break
+                reserve = 2 + 2 * stroke + (math.ceil(block_height * .18) if shear else 0)
+                if full_width * .88 > (maximum_width-reserve) * count:
+                    continue
+                for rank,(cx,cy) in enumerate(centers):
+                    top = cy - block_height // 2
+                    capacities = _line_capacities(columns[cx], top, glyph_height, leading, count)
+                    widths = [max(0, capacity - reserve) for capacity in capacities]
+                    if len(widths) != count or min(widths) < 3 or sum(widths) < full_width * .88:
+                        continue
+                    wrapped = _balanced_lines(pieces, limits, widths, measure, full_width/count, hyphens=hyphens)
+                    if not wrapped:
+                        continue
+                    if not _same_copy(text, wrapped):
+                        continue
+                    lengths = [font.getlength(line) for line in wrapped.splitlines()]
+                    ratio = min(lengths,default=0)/max(1,max(lengths,default=0))
+                    balance = .20*(1-ratio) + .12*wrapped.count("-\n")
+                    placement = .028*rank + .05*(gap!=spacing)
+                    # Prefer a comfortable margin to an otherwise equivalent tight setting.
+                    clearance = min((w-length)/size for w,length in zip(widths,lengths))
+                    score = balance + placement + .04*max(0,.35-clearance)
+                    candidates.append((score,wrapped,gap,cx,cy))
+                    if rank >= 4 or not advanced:
+                        break
+                if candidates and not advanced:
+                    break
+        for _, wrapped, gap, cx, cy in sorted(candidates):
+            l, t, r, b = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=gap, align="center", stroke_width=stroke)
             l, t, r, b = math.floor(l), math.floor(t), math.ceil(r), math.ceil(b)
-            slant = math.ceil((b - t) * 0.18) if shear else 0
-            x = bounds[0] + center_x - (r - l + slant) // 2 - l
-            y = bounds[1] + center_y - (b - t) // 2 - t
+            slant = math.ceil((b - t) * .18) if shear else 0
+            x = bounds[0] + cx - (r - l + slant) // 2 - l
+            y = bounds[1] + cy - (b - t) // 2 - t
             footprint = (x + l, y + t, x + r + slant, y + b)
-            layout = wrapped, font, spacing, stroke, (x, y), footprint, slant
+            layout = wrapped, font, gap, stroke, (x, y), footprint, slant
             if _ink_fits(space, layout):
                 return layout
         return None
@@ -2427,21 +2503,42 @@ def _typeset_balloon(text: str, space, region: dict, image_size, target_language
     unbroken = largest_layout((units, ends), minimum)
     # Keep the unsplit layout unless a split prevents omission or affords a visible size gain.
     floor = minimum if unbroken is None else unbroken[1].size + max(2, math.ceil(unbroken[1].size * .08))
+    best = unbroken
+    plan = (units, ends)
     if floor <= maximum and (alternate := hyphenation()) is not None:
-        return largest_layout(alternate, floor) or unbroken
-    return unbroken
+        divided = largest_layout(alternate, floor)
+        if divided:
+            best, plan = divided, alternate
+    if advanced and best and best[0].count('\n') >= 3:
+        # A slightly smaller, still legible block can avoid isolated syllables.
+        # Limit refinement to poor line balance to bound work on ordinary pages.
+        def balance(layout):
+            widths = [layout[1].getlength(line) for line in layout[0].splitlines()]
+            return min(widths) / max(1, max(widths))
+
+        peak = best[1].size
+        if balance(best) < .30:
+            def fitness(layout):
+                return (layout[1].size / peak + .32 * balance(layout) - .033 * layout[0].count('-\n'))
+
+            if unbroken and unbroken[1].size >= peak*.86 and fitness(unbroken) > fitness(best):
+                best = unbroken
+            for size in range(peak - 1, max(minimum - 1, math.ceil(.92 * peak) - 1), -1):
+                candidate = layout_at_size(size, *plan)
+                if candidate and fitness(candidate) > fitness(best):
+                    best = candidate
+    return best
 
 
 def _reflow_balloon(text, space, region, image_size, target_language, neighbors):
-    height, width = space[1].shape
-    dx, dy = max(5, round(.14 * width)), max(5, round(.14 * height))
-    offsets = ((0, 0), (0, dy), (0, -dy), (dx, 0), (-dx, 0), (dx, dy), (dx, -dy), (-dx, dy), (-dx, -dy))
-    for x, y in offsets:
-        moved = region | {"offset_x": x, "offset_y": y}
-        layout = _typeset_balloon(text, space, moved, image_size, target_language)
-        if layout is not None and not any(_box_overlaps(layout[5], box) for box in neighbors):
-            return layout
-    return None
+    bounds, interior, kind, center = space
+    x0, y0 = bounds[:2]
+    available = interior.copy()
+    for left,top,right,bottom in neighbors:
+        if _box_overlaps(bounds, (left,top,right,bottom)):
+            available[max(0,top-y0):bottom-y0,max(0,left-x0):right-x0] = False
+    return _typeset_balloon(text, (bounds,available,kind,center), region | {"_automatic_layout":True},
+                             image_size, target_language)
 
 
 def _typeset(text: str, bounds: Box, region: dict, image_size: tuple[int, int], target_language: str = ""):
@@ -2457,13 +2554,16 @@ def _typeset(text: str, bounds: Box, region: dict, image_size: tuple[int, int], 
         return None
     maximum = min(84, max(11, height))
     auto_minimum = min(maximum, max(11, round(max(image_size) * 0.005)))
+    if region.get('_automatic_layout'):
+        auto_minimum = max(auto_minimum, minimum_font(region, image_size, bounds))
     sizes = [requested_size] if 6 <= requested_size <= 320 else range(maximum, auto_minimum - 1, -1)
     italic = bool(region.get("italic"))
     # An open balloon can be classified as artwork when its border crosses the OCR margin.
     prose = (region.get("kind") in ("dialogue", "narration", "unknown")
              or (region.get("kind") == "art_text" and not region.get("detected_style")
                  and len(region.get("glyph_boxes") or ()) >= 2 and len(text.split()) >= 4))
-    path = _select_font(text, target_language, str(region.get("font_path") or ""), comic=prose, italic=italic)
+    path = _select_font(text, target_language, str(region.get("font_path") or region.get("editorial_font") or ""),
+                        comic=prose, italic=italic)
     draw = ImageDraw.Draw(Image.new("L", (1, 1)))
     for size in sizes:
         font = _font(size, path)
@@ -2474,7 +2574,7 @@ def _typeset(text: str, bounds: Box, region: dict, image_size: tuple[int, int], 
             continue
         l, t, r, b = draw.multiline_textbbox((0, 0), wrapped, font=font, spacing=spacing, align="center", stroke_width=stroke)
         l, t, r, b = math.floor(l), math.floor(t), math.ceil(r), math.ceil(b)
-        slant = math.ceil((b - t) * 0.18) if italic and Path(path).name != "ComicNeue-BoldItalic.ttf" else 0
+        slant = math.ceil((b - t) * 0.18) if italic and "italic" not in Path(path).name.lower() else 0
         if r - l + slant > width or b - t > height:
             continue
         x = bounds[0] + (width + 4 - (r - l + slant)) // 2 - l + dx
@@ -2493,6 +2593,109 @@ def _mask_reaches_box(patch_box: Box, mask: Image.Image, protected: Box) -> bool
         return False
     area = (left - patch_box[0], top - patch_box[1], right - patch_box[0], bottom - patch_box[1])
     return mask.crop(area).getbbox() is not None
+
+
+def _cut_through_ink(image, patch_box, patch, mask, exclusion):
+    """Trimming a repair may spare a neighbour, but must never leave a bisected stroke."""
+    if not _mask_reaches_box(patch_box,mask,exclusion):
+        return False
+    left,top = patch_box[:2]
+    x0,y0,x1,y1 = exclusion
+    x0,y0 = max(0,x0-left), max(0,y0-top)
+    x1,y1 = min(mask.width,x1-left),min(mask.height,y1-top)
+    with image.crop(patch_box) as source:
+        delta = np.abs(np.asarray(source.convert('L'),dtype=np.int16)-np.asarray(patch.convert('L')))
+    ink = (delta>=24) & (np.asarray(mask)>0)
+    if not ink[y0:y1,x0:x1].any():
+        return False
+    for axis, start, end, lo, hi in ((ink,x0,x1,y0,y1),(ink.T,y0,y1,x0,x1)):
+        for boundary in (start,end):
+            if 0 < boundary < axis.shape[1] and np.any(axis[lo:hi,boundary-1] & axis[lo:hi,boundary]):
+                return True
+    return False
+
+
+def _source_reservations(region, size):
+    """Reserve a manual crop in full, and actual OCR lines where gaps belong to other text."""
+    box = _clip_box(region.get("box"), *size)
+    glyphs = [_clip_box(raw, *size) for raw in region.get("glyph_boxes") or ()]
+    if len(glyphs) > 1 and all(glyphs) and not (region.get("manual") or region.get("manual_translation")
+                                                or region.get("skip") or region.get("editorial_preserve")):
+        return [_expanded(glyph, 2, 2, size) for glyph in glyphs]
+    return [box] if box else [glyph for glyph in glyphs if glyph]
+
+
+def _lettering_mask(effect, layout):
+    if effect is not None:
+        if effect.outline is not None:
+            return Image.fromarray(np.maximum(np.asarray(effect.ink), np.asarray(effect.outline)))
+        return effect.ink
+    text, font, spacing, stroke, (x,y), (l,t,r,b), slant = layout
+    return _lettering(text, font, spacing, stroke, (r-l,b-t), (x-l,y-t), slant)
+
+
+def _mask_collision(first, second):
+    a, one = first
+    b, two = second
+    l, t, r, d = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    if l >= r or t >= d:
+        return False
+    x = np.asarray(one.crop((l-a[0],t-a[1],r-a[0],d-a[1])))
+    y = np.asarray(two.crop((l-b[0],t-b[1],r-b[0],d-b[1])))
+    return bool(np.any((x != 0) & (y != 0)))
+
+
+def _same_copy(source, printed):
+    """Allow line breaks and discretionary hyphens only, never missing copy."""
+    expected = ''.join(source.split())
+    return (expected == ''.join(printed.split())
+            or expected == ''.join(printed.replace('-\n', '').split()))
+
+
+def _free_of_ink(space, layers):
+    """Reserve only the occupied pixels of already committed neighbors."""
+    bounds, free, kind, center = space
+    x, y, x1, y1 = bounds
+    for (a,b,c,d), mask in layers:
+        l,t,r,u = max(a,x),max(b,y),min(c,x1),min(d,y1)
+        if l >= r or t >= u:
+            continue
+        occupied = np.asarray(mask.crop((l-a,t-b,r-a,u-b))) != 0
+        if np.any(free[t-y:u-y,l-x:r-x] & occupied):
+            if free is space[1]:
+                free = free.copy()
+            free[t-y:u-y,l-x:r-x] &= ~occupied
+    return space if free is space[1] else (bounds,free,kind,center)
+
+
+def _page_spaces(image, regions, boxes, footprints, symbols, enclosures, scale, checkpoint):
+    """Allocate related contours jointly before any ink or reconstruction is committed."""
+    result = {}
+    proposals = None
+    remaining = 5_000_000
+    for i,(region,box) in enumerate(zip(regions, boxes)):
+        if (not box or region.get('skip') or not region.get('translation') or not region.get('_automatic_layout')
+                or region.get('kind') not in ('dialogue','narration','unknown','art_text')):
+            continue
+        if checkpoint is not None:
+            checkpoint()
+        glyphs = [_clip_box(g,*image.size) for g in region.get('glyph_boxes') or ()]
+        if not glyphs or not all(glyphs):
+            continue
+        if region.get('kind') in ('unknown','art_text') and (len(region['translation'].split()) < 3
+                or region.get('detected_style') or (region.get('confidence') or 0) < .88):
+            continue
+        blockers = [g for j,group in enumerate(footprints) if j!=i for g in group] + symbols
+        if proposals is None and _matching_enclosure([box,*glyphs], scale, enclosures) is None:
+            gray = image.convert('L')
+            gray.thumbnail((MAX_OCR_SIDE,MAX_OCR_SIDE),Image.Resampling.LANCZOS)
+            proposals = geometry_proposals(np.asarray(gray))
+        space = _balloon_space(image, box, glyphs, blockers, enclosures, scale,
+                               clip_neighbors=True, allow_color=True, proposals=proposals or ())
+        if space is not None and space[1].size <= remaining:
+            remaining -= space[1].size
+            result[i] = space
+    return result
 
 
 def _automatic_repair_candidate(region):
@@ -2563,6 +2766,9 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
     output = image.copy()
     warnings = []
     painted = []
+    text_layers = []
+    repair_layers = []
+    symbols = []
     repaired_areas = []
     lettering = []
     outcomes = [{"region_id": str(region.get("id") or index), "status": "pending",
@@ -2683,13 +2889,43 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             ctd_count += 1
         return mask
 
+    prepared = []
+    for region in regions:
+        if region.get('editorial_preserve') and not region.get('manual_translation'):
+            region = region | {'skip': True, 'composition_exclusion': 'editorial_preserve'}
+        if region.get("editorial") and region.get("translation") and not region.get("skip"):
+            from .editorial_style import prepare_lettering
+            region = prepare_lettering(image, region)
+        for raw in region.get('protected_boxes') or ():
+            if clipped := _clip_box(raw,*image.size):
+                symbols.append(clipped)
+        if (automatic_repair and target_language == 'es'
+                and not any(region.get(k) for k in ('manual','manual_translation','offset_x','offset_y','font_size'))
+                and region.get('kind') in ('dialogue','narration','unknown','art_text')):
+            region = region | {'_automatic_layout': True}
+        prepared.append(region)
+    regions = prepared
     boxes = [_clip_box(region.get("box"), *output.size) for region in regions]
-    footprints = []
-    for region, box in zip(regions, boxes):
-        glyphs = [_clip_box(raw, *output.size) for raw in region.get("glyph_boxes") or ()]
-        detailed = len(glyphs) > 1 and all(glyphs) and not region.get("manual")
-        footprints.append([_expanded(glyph, 2, 2, output.size) for glyph in glyphs] if detailed else [box] if box else [])
+    footprints = [_source_reservations(region, output.size) for region in regions]
+    preserved = [box for region, group in zip(regions, footprints) if region.get('skip') for box in group]
+    spaces = {}
+    planned = {}
+    if any(r.get('_automatic_layout') for r in regions):
+        sample = image.convert('L')
+        sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
+        enclosures = _text_enclosures(np.asarray(sample))
+        scale = np.asarray((image.width/sample.width, image.height/sample.height))
+        spaces = _page_spaces(image, regions, boxes, footprints, symbols, enclosures, scale, checkpoint)
+        def compose_group(index, interior):
+            region = regions[index]
+            text = unicodedata.normalize("NFC", str(region["translation"])).strip()
+            return _typeset_balloon(text, interior, region, image.size, target_language)
+
+        planned = plan_groups(spaces, regions, compose_group, checkpoint)
     pending = [(index, "initial") for index in range(len(regions))]
+    # Honor explicit placements first, including pages with no balloon interiors.
+    pending.sort(key=lambda row: not any(regions[row[0]].get(k) for k in
+                 ('manual', 'manual_translation', 'font_size', 'font_path', 'offset_x', 'offset_y')))
     reflow_candidates = []
     # Finish the existing placement attempts before trying another position in a blocked balloon.
     for position, attempt in chain(pending, reflow_candidates):
@@ -2702,6 +2938,10 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         label = outcome["region_id"]
         if region.get("skip"):
             outcome.update(status="excluded", reason=region.get("composition_exclusion") or "excluded")
+            continue
+        if region.get('symbol_exception'):
+            outcome.update(status='not_composed',reason='symbol_unresolved')
+            warnings.append(f"{label}: se conservó el original para proteger un símbolo expresivo.")
             continue
         outcome.update(status="not_composed", reason="")
         outcome["attempts"].append({"stage": "layout", "method": attempt})
@@ -2716,16 +2956,16 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warnings.append(f"{label}: la región editada está fuera de la página.")
             continue
 
-        if precise:
-            neighbors = [glyph for i, group in enumerate(footprints) if i != position for glyph in group] + painted
-            if reflow:
-                neighbors += repaired_areas
+        if precise or position in spaces:
+            reserved = [glyph for i, group in enumerate(footprints) if i != position for glyph in group]
         else:
-            neighbors = [other for i, other in enumerate(boxes) if i != position and other is not None] + painted
+            reserved = [other for i, other in enumerate(boxes) if i != position and other is not None]
+        reserved += symbols
+        neighbors = reserved + painted + (repaired_areas if reflow else [])
         source_boxes = region.get("glyph_boxes") or ([box] if region.get("original") else [])
         glyphs = [_clip_box(glyph, *output.size) for glyph in source_boxes]
-        space = None
-        if glyphs and all(glyph is not None for glyph in glyphs):
+        space = spaces.get(position)
+        if space is None and glyphs and all(glyph is not None for glyph in glyphs):
             if enclosures is None:
                 sample = image.convert("L")
                 sample.thumbnail((MAX_OCR_SIDE, MAX_OCR_SIDE), Image.Resampling.LANCZOS)
@@ -2735,42 +2975,88 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                                    allow_color=automatic_repair and region.get("kind") != "sfx")
         can_reflow = (not reflow and space is None and target_language == "es" and region.get("language") in ("ja", "en")
                       and region.get("kind") == "dialogue" and not any(region.get(key) for key in
-                          ("manual", "font_size", "offset_x", "offset_y", "repair_complex", "complex_repair")))
+                          ("manual", "manual_translation", "font_size", "offset_x", "offset_y", "repair_complex", "complex_repair")))
         effect = None
         layout = None
+        symbol_move = None
+        symbol_boxes = region.get('protected_boxes') or []
+        strategy = 'lobe' if position in planned else 'balloon' if space is not None else 'rectangle'
         try:
             if space is not None:
+                if position in spaces:
+                    space = _free_of_ink(space, text_layers)
                 if reflow:
                     layout = _reflow_balloon(translated, space, region, output.size, target_language, neighbors)
+                    strategy = 'reflow'
+                elif position in planned and space is spaces[position]:
+                    layout = planned[position]
                 else:
                     layout = _typeset_balloon(translated, space, region, output.size, target_language)
+                if (layout is None and region.get('_automatic_layout') and not region.get('font_path')
+                        and region.get('editorial_font')):
+                    layout = _typeset_balloon(translated, space, region | {'editorial_font': ''}, output.size, target_language)
+                    if layout:
+                        strategy = 'alternate_font'
             if layout is None and not reflow:
                 bounds = box if region.get("manual") and not region.get("glyph_boxes") else _layout_box(image, box, neighbors)
                 if space is None and region.get("kind") == "sfx":
                     from .art_lettering import layout_effect
-                    path = _select_font(translated, target_language, str(region.get("font_path") or ""), comic=True,
+                    path = _select_font(translated, target_language, str(region.get("font_path") or region.get("editorial_font") or ""), comic=True,
                                         italic=bool(region.get("italic")))
                     effect = layout_effect(translated, bounds, region, font_at_size=lambda size: _font(size, path))
+                    strategy = 'effect'
                 else:
                     layout = _typeset(translated, bounds, region, output.size, target_language)
+                    if layout is None and region.get('_automatic_layout') and region.get('editorial_font') and not region.get('font_path'):
+                        layout = _typeset(translated, bounds, region | {'editorial_font': ''}, output.size, target_language)
+                    strategy = 'rectangle'
                     if space is not None and layout is not None and not _ink_fits(space, layout):
                         layout = None
+            if (layout is None and space is not None and region.get('_automatic_layout')
+                    and region.get('_movable_symbol') and len(symbol_boxes) == 1):
+                from .expressive_symbols import relocate_symbol
+
+                own = tuple(symbol_boxes[0])
+                if reserved.count(own) == 1:
+                    other = [item for item in reserved if item != own]
+                    def recompose(candidate):
+                        return _typeset_balloon(translated, candidate, region, output.size, target_language)
+
+                    proposal = relocate_symbol(image, region, space, other + painted + repaired_areas, recompose)
+                    if proposal:
+                        layout, source, destination, paper = proposal
+                        symbol_move = {'source': list(source), 'destination': list(destination)}
+                        symbol_boxes = [list(destination)]
+                        reserved = other + [destination]
+                        strategy = 'move_symbol'
         except OSError as error:
             reason = str(error) if str(error).startswith(("No hay una fuente", "La fuente seleccionada")) else "No se pudo abrir la fuente seleccionada."
             outcome["reason"] = "missing_font"
             warnings.append(f"{label}: {reason}")
             continue
         collision = f"{label}: el texto se superpone con otra región."
+        if layout is not None and not _same_copy(translated, layout[0]):
+            outcome["reason"] = "truncated"
+            warnings.append(f"{label}: se descartó una rotulación incompleta.")
+            continue
         if effect is None and layout is None:
             if precise and can_reflow:
                 reflow_candidates.append((position, "reflow"))
             else:
                 outcome["reason"] = "collision" if precise else "layout"
+                if region.get('_automatic_layout') and region.get('kind') in ('dialogue','narration','unknown'):
+                    outcome['request_concise'] = True
                 warnings.append(collision if precise else f"{label}: la traducción no cabe con un tamaño legible.")
             continue
 
         footprint = effect.footprint if effect is not None else layout[5]
-        if any(_box_overlaps(footprint, other) for other in neighbors):
+        ink = _lettering_mask(effect,layout)
+        if not ink.getbbox():
+            outcome['reason'] = 'layout'
+            warnings.append(f"{label}: la fuente no produjo tinta visible.")
+            continue
+        if (any(_mask_reaches_box(footprint, ink, other) for other in reserved)
+                or any(_mask_collision((footprint,ink), layer) for layer in text_layers)):
             can_retry = not precise and not any(_box_overlaps(footprint, box) for box in painted) and any(
                 i != position and len(footprints[i]) > 1 and _box_overlaps(footprint, other)
                 for i, other in enumerate(boxes) if other is not None)
@@ -2793,6 +3079,7 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                 outcome["reason"] = "protected_line"
                 warnings.append(f"{label}: la rotulación cubriría un trazo de la ilustración.")
                 continue
+            ink = _lettering_mask(effect,layout)
         patches = []
         tones = []
         before_repairs = neural_count
@@ -2858,9 +3145,20 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warning = "se conservó el texto original porque la limpieza requiere revisión."
             warnings.append(f"{label}: {warning} {repair_failure}".strip())
             continue
-        protected = neighbors + repaired_areas if precise else painted + repaired_areas
-        if any(_mask_reaches_box(patch_box, mask, other)
-               for patch_box, _, mask, _ in patches for other in protected):
+        # Repairs may extend beyond the final lettering. A wide OCR box must never
+        # erase a neighbouring original, even on the very first rectangular pass.
+        for patch_box, patch, mask, _ in patches:
+            left, top = patch_box[:2]
+            for a,b,c,d in chain(symbols, preserved):
+                if _box_overlaps(patch_box,(a,b,c,d)):
+                    if (a,b,c,d) in preserved and _cut_through_ink(image,patch_box,patch,mask,(a,b,c,d)):
+                        # Keep the overlap so the hard collision check rejects this entire patch.
+                        break
+                    mask.paste(0,(max(0,a-left),max(0,b-top),min(c-left,mask.width),min(d-top,mask.height)))
+        protected = [glyph for i, group in enumerate(footprints) if i != position for glyph in group]
+        if any(not mask.getbbox() or any(_mask_reaches_box(patch_box, mask, other) for other in protected)
+               or any(_mask_collision((patch_box,mask), layer) for layer in chain(text_layers,repair_layers))
+               for patch_box, _, mask, _ in patches):
             if can_reflow:
                 reflow_candidates.append((position, "reflow"))
             else:
@@ -2878,11 +3176,22 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
             warnings.append(f"{label}: se colocó la traducción sobre la imagen original sin borrar contenido.")
         for patch_box, patch, mask, _ in patches:
             output.paste(patch, patch_box[:2], mask)
+            repair_layers.append((patch_box,mask))
             local = mask.getbbox()
             if local is not None:
                 left, top = patch_box[:2]
                 repaired_areas.append((left + local[0], top + local[1], left + local[2], top + local[3]))
+        if symbol_move:
+            # Commit both changes only after the entire region has passed mask checks.
+            with image.crop(source) as icon:
+                alpha = np.any(np.asarray(icon) != paper, axis=2)
+                symbol_ink = Image.fromarray(alpha.astype(np.uint8) * 255)
+                output.paste(paper, source, symbol_ink)
+                output.paste(icon, destination, symbol_ink)
+            symbols.append(destination)
+            text_layers.append((destination, symbol_ink))
         outcome.update(status="composed", reason="published")
+        text_layers.append((footprint,ink))
         if background_only:
             painted.append(footprint)
             continue
@@ -2890,6 +3199,14 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
         tone = float(np.median(tones))
         lettering.append((effect, layout, tone, bool(region.get("outline"))))
         if trace is not None:
+            if trace.get('_capture_layers'):
+                from .visual_supervisor import record_layer
+                for patch_box,_,mask,_ in patches:
+                    record_layer(trace,label,patch_box,mask,'repair')
+                if symbol_move:
+                    for changed in (source,destination):
+                        record_layer(trace,label,changed,symbol_ink,'symbol')
+                record_layer(trace,label,footprint,ink,'text')
             mask_boxes = []
             mask_polygons = []
             for patch_box, _, mask, _ in patches:
@@ -2904,10 +3221,24 @@ def render_page(image: Image.Image, regions: list[dict], *, target_language: str
                     if len(outline) < 3:
                         continue
                     mask_polygons.append((outline[:, 0] + (left, top)).tolist())
+            l,t,r,b = ink.getbbox()
+            font_path = (str(getattr(layout[1], 'path', '')) if layout is not None
+                         else str(region.get('font_path') or region.get('editorial_font') or ''))
             trace["render"].append({"region_id": label, "mask_box": list(_union(mask_boxes)) if mask_boxes else [],
                                     "mask_polygons": mask_polygons, "text_box": list(footprint),
                                     "neural_repair": neural_count > before_repairs, "ctd_mask": ctd_count > before_ctd,
-                                    "font_px": layout[1].size if layout is not None else None,
+                                    "font_px": layout[1].size if layout is not None else effect.size,
+                                    "rendered_text": layout[0] if layout is not None else translated,
+                                    "font_path": font_path, "font_file": Path(font_path).name,
+                                    "style": (region.get("editorial") or {}).get("style"),
+                                    "symbol_boxes": symbol_boxes,
+                                    **({"symbol_move": symbol_move} if symbol_move else {}),
+                                    "ink_box": [l+footprint[0],t+footprint[1],r+footprint[0],b+footprint[1]],
+                                    "ink_pixels": int(np.count_nonzero(np.asarray(ink))),
+                                    "layout_strategy": strategy,
+                                    "lettering_bounds": list(space[0]) if space is not None else list(bounds),
+                                    "minimum_font_px": minimum_font(region, output.size,space[0] if space else bounds)
+                                    if region.get('_automatic_layout') else None,
                                     "lines": layout[0].count("\n") + 1 if layout is not None else None,
                                     "recovered": bool(region.get("ocr_recovery") or reflow or any(
                                         step["stage"] == "residual" and step["reason"] == "accepted"

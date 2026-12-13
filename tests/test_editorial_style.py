@@ -1,0 +1,226 @@
+"""Lightweight editorial regressions on generated text and drawn pictographs."""
+from copy import deepcopy
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from app.art_lettering import layout_effect
+from app.editorial_style import CATEGORIES, PRIORITIES, STYLES, _FILES, _FONTS, apply_editorial, prepare_lettering
+from app.expressive_symbols import relocate_symbol, split_symbols
+from app.imaging import _font, _font_covers, render_page
+
+
+def decision(original, kind='art_text', **extra):
+    item = dict(original=original, kind=kind, **extra)
+    apply_editorial([item], {})
+    return item['editorial']
+
+
+class EditorialTests(unittest.TestCase):
+    def test_source_and_role_are_distinct_from_location(self):
+        examples = {
+            'dialogue': ('Wait', 'dialogue'), 'thought': ('[thinking] Why?', 'unknown'),
+            'narration': ('Everything changed that day.', 'sfx'), 'title': ('第十二話', 'art_text'),
+            'sign': ('立入禁止', 'unknown'), 'note': ('Note: Monday', 'art_text'), 'vocal': ('Sigh…', 'art_text'),
+            'sfx': ('BANG!', 'art_text'), 'motion': ('Walk', 'motion'), 'sensation': ('ドキドキ', 'art_text'),
+            'emphasis': ('NOW', 'emphasis'), 'decorative': ('ABC', 'decorative'), 'symbol': ('☆…⁈', 'art_text'),
+            'credit': ('Art by Someone', 'art_text'), 'signature': ('@someone', 'art_text'),
+            'non_text': ('', 'non_text'), 'uncertain': ('X', 'art_text'),
+        }
+        self.assertEqual(set(examples), set(CATEGORIES))
+        for expected, (source, kind) in examples.items():
+            with self.subTest(expected):
+                result = decision(source, kind, manual=kind == 'non_text')
+                self.assertEqual(result['category'], expected)
+                self.assertIn(result['priority'], PRIORITIES)
+                self.assertTrue(result['reason'])
+        self.assertEqual(decision('Open your eyes now!')['category'], 'narration')
+        self.assertEqual(decision('EXIT', 'dialogue')['category'], 'dialogue')
+        self.assertEqual(decision('ZZ', 'art_text')['action'], 'verify')
+        self.assertEqual(decision('BOOM!', 'dialogue')['priority'], 'required')
+
+    def test_profiles_keep_detection_and_explicit_edits(self):
+        items = [
+            dict(original='Art by A', kind='art_text'),
+            dict(original='drip', kind='art_text', background='complex'),
+            dict(original='drip', kind='art_text', background='complex'),
+            dict(original='!', kind='unknown'),
+            dict(original='Exit', kind='sign'),
+            dict(original='Art by B', kind='art_text', translation='Arte de B', manual_translation=True),
+            dict(original='STOP', kind='dialogue', skip=True),
+        ]
+        initial = deepcopy(items)
+        for profile, expected in (('natural', [True, False, True, True, False, False, True]),
+                                  ('exhaustive', [False, False, False, True, False, False, True])):
+            apply_editorial(items, {'editorial_profile': profile})
+            self.assertEqual([item['editorial_preserve'] for item in items], expected)
+            self.assertEqual([{k: v for k, v in item.items() if not k.startswith('editorial')}
+                              for item in items], initial)
+        items[1]['skip'] = True
+        apply_editorial(items, {}, glossary={'Art by A': 'Arte de A'})
+        self.assertFalse(items[0]['editorial_preserve'])
+        self.assertFalse(items[2]['editorial_preserve'])
+
+    def test_director_cannot_supply_geometry_paths_or_unsupported_meaning(self):
+        for directive in ({'family': '../../file'}, {'skip': True}, {'curve': 31}, {'rotation': float('nan')},
+                          {'weight': True}, {'category': 'decorative'}, {'style': 'shout', 'evidence': '!'},
+                          {'evidence': 'not there'}, {'intensity': []}, {'outline': 1}):
+            with self.subTest(directive):
+                item = decision('We crossed the river!', visual_directive={'evidence': 'river', **directive})
+                self.assertNotIn('recommendation', item)
+                self.assertEqual(item['priority'], 'required')
+        self.assertEqual(decision('We crossed the river!', visual_directive={
+            'evidence': 'river', 'category': 'motion'})['priority'], 'required')
+
+    def test_valid_directive_is_bounded_and_disposable(self):
+        region = dict(original='BANG!', translation='¡PAM!', kind='art_text', language='en',
+                      visual_directive=dict(evidence='BANG', family='kalam', intensity='high',
+                                            rotation=-21, curve=18, contrast='high', style='impact'))
+        apply_editorial([region], {})
+        before = deepcopy(region)
+        layer = prepare_lettering(Image.new('RGB', (80, 80)), region)
+        self.assertEqual(region, before)
+        self.assertEqual(layer['kind'], 'sfx')
+        self.assertEqual(Path(layer['editorial_font']).name, 'Kalam-Regular.ttf')
+        self.assertTrue(layer['outline'] and layer['bold'])
+        layout = layout_effect(layer['translation'], (10, 10, 200, 110), layer,
+                               lambda s: _font(s, layer['editorial_font']))
+        self.assertEqual((layout.curve, layout.rotation), (18, -21))
+        self.assertIsNotNone(layout.outline)
+        region['manual'] = True
+        region['font_path'] = 'manual.ttf'
+        apply_editorial([region], {})
+        self.assertNotIn('recommendation', region['editorial'])
+        self.assertEqual(prepare_lettering(Image.new('RGB', (80, 80)), region), region)
+
+    def test_font_coverage_licenses_and_style_selection(self):
+        for family, filename in _FILES.items():
+            font = _font(24, str(_FONTS / filename))
+            self.assertTrue(_font_covers(font, 'áéíóúüñÁÉÍÓÚÜÑ¿¡…—«»'), family)
+            name = filename.partition('-')[0]
+            license_file = 'OFL.txt' if name == 'ComicNeue' else f'OFL-{name}.txt'
+            self.assertIn('SIL OPEN FONT LICENSE', (_FONTS / license_file).read_text(encoding='utf8').upper())
+        for raw, expected in (('WAIT', 'dialogue'), ('Wait!!', 'shout'), ('Why!?', 'surprise'),
+                              ('[whisper] Wait', 'whisper'), ('[trembling] Wait', 'tremble'),
+                              ('[exhausted] Wait', 'fatigue'), ('[thinking] Wait', 'thought')):
+            self.assertEqual(decision(raw, 'dialogue')['style'], expected)
+        for key, style in STYLES.items():
+            region = dict(original='Test', translation='¡Señal!', kind='sfx', language='en',
+                          editorial={'category': 'sfx', 'style': key})
+            layer = prepare_lettering(Image.new('RGB', (40, 40)), region)
+            self.assertEqual(Path(layer['editorial_font']).name, _FILES[style.family])
+            layout = layout_effect(layer['translation'], (0, 0, 236, 112), layer,
+                                   lambda s: _font(s, layer['editorial_font']))
+            self.assertIsNotNone(layout, key)
+            self.assertTrue(layout.ink.getbbox(), key)
+
+    def test_work_palette_validates_known_fonts_and_unavailable_glyphs(self):
+        item = dict(original='Welcome.', translation='Hola.', kind='dialogue', language='en')
+        apply_editorial([item], {'style_families': {'dialogue': 'noto'}})
+        page = Image.new('RGB', (80, 80))
+        self.assertTrue(prepare_lettering(page, item)['editorial_font'].endswith('NotoSans-Variable.ttf'))
+        apply_editorial([item], {'style_families': {'dialogue': 'invalid'}})
+        self.assertTrue(prepare_lettering(page, item)['editorial_font'].endswith('ComicNeue-Bold.ttf'))
+        item['translation'] = '挨拶'
+        self.assertNotIn('editorial_font', prepare_lettering(page, item))
+
+
+_HEART = [(0, 5), (2, 2), (6, 0), (9, 1), (12, 4), (15, 1), (18, 0), (22, 2),
+          (24, 5), (24, 9), (22, 13), (12, 23), (2, 13), (0, 9)]
+
+
+def sample_balloon(x=296, translation='Hola'):
+    page = Image.new('RGB', (600, 550), 'white')
+    draw = ImageDraw.Draw(page)
+    draw.ellipse([208, 230, 392, 320], fill='white', outline='black', width=3)
+    draw.text((222, 253), 'HEY', font=ImageFont.truetype(str(_FONTS / _FILES['comic']), 34), fill='black')
+    draw.polygon([(x+a, 268+b) for a, b in _HEART], fill='#a40f2f')
+    region = {'id': 'a', 'box': [212, 248, x+30, 308], 'original': 'HEY♥', 'translation': translation,
+              'kind': 'dialogue', 'language': 'en', 'confidence': .98}
+    apply_editorial([region], {})
+    return page, region
+
+
+class SymbolTests(unittest.TestCase):
+    def test_heart_is_upright_at_both_line_ends_and_in_vertical_japanese(self):
+        for vertical in (True, False):
+            for leading in (True, False):
+                with self.subTest(vertical=vertical, leading=leading):
+                    page = Image.new('RGB', (160, 160), 'white')
+                    draw = ImageDraw.Draw(page)
+                    x, y = ((17, 13 if leading else 112) if vertical else (13 if leading else 112, 17))
+                    draw.polygon([(x+a, y+b) for a, b in _HEART], fill='black')
+                    draw.rectangle((18, 55, 40, 93) if vertical else (55, 18, 93, 40), fill='black')
+                    region = {'original': '♥A' if leading else 'A♥', 'translation': 'Ya♥', 'vertical': vertical,
+                              'box': [5, 5, 54, 150] if vertical else [5, 5, 150, 54]}
+                    layer = split_symbols(page, region)
+                    self.assertEqual(layer['translation'], 'Ya')
+                    self.assertEqual(layer['protected_boxes'], [[x-2, y-2, x+27, y+26]])
+
+    def test_punctuation_stays_with_words_and_drawn_symbols_are_separate(self):
+        page = Image.new('RGB', (120, 80))
+        for raw, translated, expected in [('Why⁈', 'Cómo', '¿Cómo?!'), ('Stop！', 'Para!', '¡Para!'),
+                                          ('Stop!', 'Sí. Para.', 'Sí. ¡Para!'), ('Wait…', 'Espera.', 'Espera…')]:
+            region = dict(original=raw, translation=translated, kind='dialogue', language='en')
+            self.assertEqual(split_symbols(page, region)['translation'], expected)
+            self.assertEqual(split_symbols(page, region | {'manual_translation': True})['translation'], translated)
+        for symbol in ('★', '💧', '♪', '⁉', '…', '❣'):
+            sample = {'original': 'Oh\n'+symbol, 'translation': 'Ay'+symbol, 'kind': 'dialogue',
+                      'glyph_boxes': [[5, 10, 50, 32], [60, 10, 82, 32]]}
+            layer = split_symbols(page, sample)
+            self.assertEqual(layer['protected_boxes'], [[60, 10, 82, 32]])
+            self.assertEqual(layer['translation'], 'Ay')
+
+    def test_uncertain_join_cannot_erase_or_rewrite_the_source(self):
+        page, region = sample_balloon(283)
+        trace = {}
+        out, warnings = render_page(page, [region], target_language='es', trace=trace)
+        self.assertTrue(warnings)
+        self.assertEqual(trace['composition'][0]['reason'], 'symbol_unresolved')
+        self.assertEqual(out.tobytes(), page.tobytes())
+        region.update(original='A♥B', translation='AB')
+        self.assertTrue(split_symbols(page, region)['symbol_exception'])
+
+    def test_move_refused_for_manual_neighbor_texture_or_blocked_destination(self):
+        page, region = sample_balloon()
+        layer = prepare_lettering(page, region)
+        free = np.ones((70, 144), dtype=bool)
+        space = ((228, 242, 372, 312), free, 'dialogue', (72, 35))
+        layout = lambda _: (0, 0, 0, 0, 0, (240, 250, 320, 290))
+        self.assertIsNotNone(relocate_symbol(page, layer, space, [], layout))
+        self.assertIsNone(relocate_symbol(page, layer | {'manual': True}, space, [], layout))
+        self.assertIsNone(relocate_symbol(page, layer, space, [(300, 268, 312, 280)], layout))
+        self.assertIsNone(relocate_symbol(page, layer, space, [(323, 242, 372, 312)], layout))
+        page.putpixel((295, 266), (254, 254, 254))
+        self.assertIsNone(relocate_symbol(page, layer, space, [], layout))
+        self.assertTrue(free.all())
+
+    def test_render_preserves_original_mark_or_moves_the_exact_pixels_without_overlap(self):
+        for copy, move in [('Hola', False), ('Ha pasado mucho tiempo. ¿Me recuerdas?', True)]:
+            with self.subTest(translation=copy):
+                page, region = sample_balloon(translation=copy)
+                before = deepcopy(region)
+                source, = split_symbols(page, region)['protected_boxes']
+                trace = {}
+                with patch('app.imaging._open_migan', side_effect=AssertionError('Unexpected model')):
+                    out, warnings = render_page(page, [region], target_language='es', trace=trace,
+                                                automatic_repair=True)
+                self.assertEqual(warnings, [])
+                self.assertEqual(region, before)
+                self.assertEqual(trace['composition'][0]['status'], 'composed')
+                result, = trace['render']
+                destination, = result['symbol_boxes']
+                self.assertEqual(bool(result.get('symbol_move')), move)
+                self.assertEqual(destination != source, move)
+                self.assertEqual(page.crop(source).tobytes(), out.crop(destination).tobytes())
+                left, top, right, bottom = destination
+                a, b, c, d = result['text_box']
+                self.assertTrue(right <= a or c <= left or bottom <= b or d <= top)
+                self.assertEqual(out.getpixel((300, 230)), page.getpixel((300, 230)))
+
+
+if __name__ == '__main__':
+    unittest.main()

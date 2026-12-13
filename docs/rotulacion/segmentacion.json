@@ -1,0 +1,128 @@
+{
+  "oval": {
+    "geometry": 0.9687,
+    "expanded": 0.9687,
+    "bubblepop": 0.911,
+    "usable": 0.7937,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.47,
+    "onnx_ms": 330.7
+  },
+  "narrow": {
+    "geometry": 0.9356,
+    "expanded": 0.9356,
+    "bubblepop": 0.83,
+    "usable": 0.8698,
+    "unsafe_pixels": 0,
+    "cv_ms": 3.41,
+    "onnx_ms": 323.47
+  },
+  "upper": {
+    "geometry": 0.9356,
+    "expanded": 0.9356,
+    "bubblepop": 0.83,
+    "usable": 0.8698,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.48,
+    "onnx_ms": 299.13
+  },
+  "twin": {
+    "geometry": 0.0,
+    "expanded": 0.9591,
+    "bubblepop": 0.8805,
+    "usable": 0.6222,
+    "unsafe_pixels": 0,
+    "cv_ms": 7.28,
+    "onnx_ms": 292.23
+  },
+  "star": {
+    "geometry": 0.0,
+    "expanded": 0.9015,
+    "bubblepop": 0.0799,
+    "usable": 0.5783,
+    "unsafe_pixels": 0,
+    "cv_ms": 3.82,
+    "onnx_ms": 269.11
+  },
+  "teeth": {
+    "geometry": 0.0,
+    "expanded": 0.919,
+    "bubblepop": 0.017,
+    "usable": 0.685,
+    "unsafe_pixels": 0,
+    "cv_ms": 2.95,
+    "onnx_ms": 267.64
+  },
+  "night": {
+    "geometry": 0.0,
+    "expanded": 0.9127,
+    "bubblepop": 0.0,
+    "usable": 0.8373,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.08,
+    "onnx_ms": 293.54
+  },
+  "tint": {
+    "geometry": 0.0,
+    "expanded": 0.9692,
+    "bubblepop": 0.9071,
+    "usable": 0.7933,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.33,
+    "onnx_ms": 268.59
+  },
+  "caption": {
+    "geometry": 0.9633,
+    "expanded": 0.9633,
+    "bubblepop": 0.0,
+    "usable": 0.834,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.33,
+    "onnx_ms": 243.91
+  },
+  "open": {
+    "geometry": 0.9674,
+    "expanded": 0.9674,
+    "bubblepop": 0.9026,
+    "usable": 0.7579,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.65,
+    "onnx_ms": 253.35
+  },
+  "edge": {
+    "geometry": 0.0,
+    "expanded": 0.9753,
+    "bubblepop": 0.9094,
+    "usable": 0.8018,
+    "unsafe_pixels": 0,
+    "cv_ms": 3.97,
+    "onnx_ms": 251.95
+  },
+  "symbol": {
+    "geometry": 0.9428,
+    "expanded": 0.9428,
+    "bubblepop": 0.8794,
+    "usable": 0.7881,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.3,
+    "onnx_ms": 247.97
+  },
+  "skew": {
+    "geometry": 0.0,
+    "expanded": 0.9609,
+    "bubblepop": 0.6535,
+    "usable": 0.6492,
+    "unsafe_pixels": 0,
+    "cv_ms": 4.48,
+    "onnx_ms": 230.77
+  },
+  "long": {
+    "geometry": 0.9687,
+    "expanded": 0.9687,
+    "bubblepop": 0.911,
+    "usable": 0.7937,
+    "unsafe_pixels": 0,
+    "cv_ms": 3.93,
+    "onnx_ms": 233.64
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "previous": {
+    "placed": 14,
+    "total": 15,
+    "intact": 14,
+    "legible": 13,
+    "hyphens": 3,
+    "collisions": 0,
+    "overflow": 0,
+    "protected_changed": 0,
+    "symbol_pixels": 1663,
+    "symbol_changed": 0,
+    "residual_pixels": 303,
+    "coverage": 0.9333,
+    "median_font_px": 31.5,
+    "min_font_px": 14,
+    "median_balance": 0.546,
+    "min_balance": 0.137,
+    "median_contrast": 255.0,
+    "min_contrast": 215
+  },
+  "current": {
+    "placed": 15,
+    "total": 15,
+    "intact": 15,
+    "legible": 15,
+    "hyphens": 5,
+    "collisions": 0,
+    "overflow": 0,
+    "protected_changed": 0,
+    "symbol_pixels": 1663,
+    "symbol_changed": 0,
+    "residual_pixels": 0,
+    "coverage": 1.0,
+    "median_font_px": 46,
+    "min_font_px": 22,
+    "median_balance": 0.679,
+    "min_balance": 0.419,
+    "median_contrast": 255,
+    "min_contrast": 215
+  }
+}

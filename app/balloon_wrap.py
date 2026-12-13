@@ -33,9 +33,13 @@ def _positions(word):
                                                              and right.lstrip('h')[:1] in _VOWELS)))
 
 
-def spanish_breaks(paragraphs, protected_words=()):
+def spanish_breaks(paragraphs, protected_words=(), *, uppercase=False):
     """Split into pieces, end-of-paragraph limits and discretionary hyphen positions."""
     units, ends, hyphens = [], [], set()
+    if isinstance(protected_words, str):
+        protected_words = [protected_words]
+    protected_words = {word.casefold().strip('¡!¿?.,:;…«»()[]“”"')
+                       for entry in protected_words for word in str(entry).split()}
     for paragraph in paragraphs:
         start = len(units)
         for token in paragraph.split():
@@ -44,7 +48,7 @@ def spanish_breaks(paragraphs, protected_words=()):
                 units.append(' ' + token)
                 continue
             letters = word['letters']
-            if letters.casefold() in protected_words or not letters[1:].islower():
+            if letters.casefold() in protected_words or not (letters[1:].islower() or (uppercase and letters.isupper())):
                 units.append(' ' + token)
                 continue
             offset = 0

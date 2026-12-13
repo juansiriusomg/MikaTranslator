@@ -111,7 +111,7 @@ def _map_region(region, view):
     return region | geometry
 
 
-def _regions_in_view(image, box, direction, source, alternate):
+def _regions_in_view(image, box, direction, source, alternate, invert=False):
     side = min(box[2] - box[0], box[3] - box[1])
     margin = min(45, max(8, round((.23 if alternate else .13) * side)))
     extent = imaging._expanded(box, margin, margin, image.size)
@@ -121,7 +121,11 @@ def _regions_in_view(image, box, direction, source, alternate):
         zoom = min(zoom, 896 / max(width, height), math.sqrt(600_000 / (width * height)))
         with original.resize((max(1, round(width * zoom)), max(1, round(height * zoom))),
                              Image.Resampling.LANCZOS) as resized:
-            if alternate:
+            if invert:
+                with ImageOps.grayscale(resized) as gray, ImageOps.invert(gray) as positive:
+                    with (ImageOps.autocontrast(positive, cutoff=1) if alternate else positive.copy()) as view_image:
+                        regions = imaging.detect_regions(view_image, direction, source, hybrid=False)
+            elif alternate:
                 with ImageOps.grayscale(resized) as gray, ImageOps.autocontrast(gray, cutoff=1) as contrasted:
                     regions = imaging.detect_regions(contrasted, direction, source, hybrid=False)
             else:
@@ -195,25 +199,39 @@ def _findings_to_try(findings, size, limit):
 
 
 def recover_missing_regions(original: Image.Image, known_regions: list[dict], findings, *, reading_order: str,
-                            source_language: str = "auto", checkpoint=None, limit: int = 3
+                            source_language: str = "auto", checkpoint=None, limit: int = 3, budget: int | None = None
                             ) -> tuple[list[dict], list[dict]]:
     """Return new corroborated OCR regions and a reason for each attempted finding."""
     accepted, attempts = [], []
-    existing_boxes = list(_glyph_boxes(known_regions, original.size))
+    existing_boxes = [(region.get("id"), box) for region in known_regions
+                      for box in _glyph_boxes([region], original.size)]
     existing_ids = {region.get("id") for region in known_regions}
     next_id = 1
     fixed_source = imaging._manual_language(source_language).lower()
+    limit = min(3, limit) if budget is None else min(12, budget)
     if limit <= 0 or fixed_source not in ("", "ja", "en"):
         return accepted, attempts
-    for code, candidate in _findings_to_try(tuple(findings), original.size, min(3, limit)):
+    findings = tuple(findings)
+    placeholders = {region["id"]: region for region in known_regions if region.get("id")
+                    and not (region.get("original") or "").strip() and not (region.get("translation") or "").strip()
+                    and not any(region.get(k) for k in ("manual", "manual_translation", "skip", "font_path",
+                                                         "font_size", "offset_x", "offset_y", "protected_boxes"))}
+    replace_empty = {tuple(f["box"]): f["replace_empty"] for f in findings if f.get("box")
+                     and f.get("code") == "unread_balloon" and f.get("replace_empty") in placeholders}
+    reverse = {tuple(f["box"]) for f in findings if f.get("box") and f.get("polarity") == "dark"
+               and f.get("code") == "unread_balloon"}
+    for code, candidate in _findings_to_try(findings, original.size, limit):
         info = {"code": code, "box": list(candidate), "status": "rejected", "reason": "ocr_unconfirmed"}
+        invert = code == "unread_balloon" and candidate in reverse
+        if invert:
+            info["polarity"] = "dark"
         attempts.append(info)
         views = []
         for alternate in (False, True):
             if checkpoint is not None:
                 checkpoint()
             try:
-                view = _regions_in_view(original, candidate, reading_order, source_language, alternate)
+                view = _regions_in_view(original, candidate, reading_order, source_language, alternate, invert)
             except Exception as error:
                 info.update(reason="ocr_failed", error=type(error).__name__)
                 break
@@ -233,17 +251,27 @@ def recover_missing_regions(original: Image.Image, known_regions: list[dict], fi
             continue
         for confidence, region, text in matched:
             glyphs = list(_glyph_boxes([region], original.size))
-            if any(overlap(box, known) >= .16 for box in glyphs for known in existing_boxes):
+            replace = replace_empty.get(candidate) if code == "unread_balloon" else None
+            if replace and not any(owner == replace and overlap(region["box"], known) >= .48
+                                   for owner, known in existing_boxes):
+                info["reason"] = "empty_box_mismatch"
+                continue
+            if any(overlap(box, known) >= .16 for box in glyphs for owner, known in existing_boxes
+                   if not replace or owner != replace):
                 info["reason"] = "existing_overlap"
                 continue
             if not _has_ink(original, region, text):
                 info["reason"] = "ink_unverified"
                 continue
-            identifier = f"recovered-{next_id:04d}"
-            while identifier in existing_ids:
-                next_id += 1
+            if replace:
+                identifier = replace
+                info["replaced_empty"] = True
+            else:
                 identifier = f"recovered-{next_id:04d}"
-            next_id += 1
+                while identifier in existing_ids:
+                    next_id += 1
+                    identifier = f"recovered-{next_id:04d}"
+                next_id += 1
             kind = "dialogue" if code == "unread_balloon" else region.get("kind")
             if code == "unread_art" and kind not in ("art_text", "sfx"):
                 kind = "art_text"
@@ -251,9 +279,11 @@ def recover_missing_regions(original: Image.Image, known_regions: list[dict], fi
                 "id": identifier, "confidence": round(confidence, 4), "kind": kind,
                 "ocr_recovery": {"code": code, "box": list(candidate), "corroborating_views": 2},
             }
+            if replace:
+                result["ocr_recovery"]["replaced_empty"] = True
             accepted.append(result)
             existing_ids.add(identifier)
-            existing_boxes.extend(glyphs)
+            existing_boxes.extend((identifier, glyph) for glyph in glyphs)
             info.update(status="accepted", reason="corroborated", region_id=identifier, confidence=result["confidence"])
             break
     return accepted, attempts
@@ -263,6 +293,10 @@ def merge_recovered_regions(existing: list[dict], recovered: list[dict], size: t
                             direction: str) -> list[dict]:
     """Insert at page reading positions without reordering already registered regions."""
     registered = {region["id"] for region in existing}
+    replacements = {r["id"]: r for r in recovered if r["id"] in registered
+                    and (r.get("ocr_recovery") or {}).get("replaced_empty")}
+    existing = [replacements.get(region["id"], region) for region in existing]
+    recovered = [region for region in recovered if region["id"] not in registered]
     ordered = imaging._order_rows(
         [(box, region) for region in [*existing, *recovered]
          if (box := imaging._clip_box(region.get("box"), *size)) is not None],
