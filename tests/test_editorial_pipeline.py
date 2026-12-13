@@ -252,6 +252,12 @@ class PipelineTests(unittest.TestCase):
         return self.store.page(self.project, page_number)
 
     def test_saved_memory_excludes_unverified_or_stale_drafts(self):
+        from app.narrative import excerpts, memory_snippets, observations
+        graphic = line('decoration','My name is George.', 'Me llamo Jorge.', editorial_preserve=True)
+        self.assertEqual(excerpts([graphic]), [])
+        self.assertEqual(memory_snippets('George?',[(1,[graphic])],[]), [])
+        self.assertEqual(observations([graphic]), [])
+        self.assertEqual(contextual_translation(graphic), '')
         row = line('a', 'Follow the river.', 'Sigue el río.', editorial={'category': 'dialogue'})
         self.seed(1, [row], 'review')
         self.assertEqual(self.store.page_memory(self.project, 1)[0]['excerpts'], [row['original']])

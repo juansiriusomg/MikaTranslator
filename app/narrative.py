@@ -23,7 +23,7 @@ def observations(regions):
     result = []
     for region in regions:
         original = region.get('original', '').strip()
-        if not original or region.get('skip'):
+        if not original or region.get('skip') or region.get('editorial_preserve'):
             continue
         name = NAME_ENGLISH.search(original) or NAME_JAPANESE.search(original)
         pronouns = PRONOUNS.search(original)
@@ -39,7 +39,8 @@ def observations(regions):
 
 
 def excerpts(regions):
-    quotes = [contextual_translation(r) or r.get('original') for r in regions if not r.get('skip')]
+    quotes = [contextual_translation(r) or r.get('original') for r in regions
+              if not r.get('skip') and not r.get('editorial_preserve')]
     quotes = [quote[:160] for quote in quotes if quote]
     if len(quotes) <= 3:
         return quotes
@@ -47,6 +48,8 @@ def excerpts(regions):
 
 
 def contextual_translation(region):
+    if region.get('skip') or region.get('editorial_preserve'):
+        return ''
     if region.get('manual_translation'):
         return region.get('translation', '')
     review = region.get('semantic_review', {})
@@ -73,6 +76,8 @@ def memory_snippets(text, past, notes):
     found = set()
     for number, regions in past:
         for region in regions:
+            if region.get('skip') or region.get('editorial_preserve'):
+                continue
             source, target = region.get('original'), contextual_translation(region)
             if not source or source == text or (number, source) in found:
                 continue
