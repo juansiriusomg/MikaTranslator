@@ -81,7 +81,7 @@ def named_people(characters):
 
 def topic_reference(source, characters):
     """A named topic of a location question may be absent. It does not identify either speaker."""
-    from .japanese import romanize_kana
+    from .japanese import japanese_morphemes, romanize_kana
     match = re.search(r'(?P<name>[一-龯々]{1,6}|[ァ-ヶー]{2,12})(?:[（(](?P<kana>[ぁ-ゖァ-ヶー]{1,20})[）)])?'
                       r'(?:さん|ちゃん|くん)?(?:は|って)(?:今|いま)?(?:どこ|何処)', source)
     if not match:
@@ -89,10 +89,14 @@ def topic_reference(source, characters):
     alias = match['name']
     written = romanize_kana(match['kana']) if match['kana'] else None
     record = next((person for person in characters if alias in person.get('aliases',())),{})
-    name = written or record.get('forms',{}).get(alias) or record.get('name')
+    preferred = record.get('forms',{}).get(alias) or record.get('name')
+    name = preferred or written
     if not name:
         return None
-    return {'name':name,'evidence':match[0],'role':'possible third person being discussed'}
+    personal = bool(preferred or any(t['text']==alias and t['pos'][:3]==('名詞','固有名詞','人名')
+                                    for t in japanese_morphemes(source)))
+    return {'name':name,'evidence':match[0],'role':'possible third person being discussed',
+            'reading_only':not personal}
 
 
 def plan_scene(model, number, regions, *, nearby=(), characters=(), notes=(), facts=()):
@@ -135,12 +139,13 @@ def plan_scene(model, number, regions, *, nearby=(), characters=(), notes=(), fa
                 scene['characters'].append(line[role])
         calibrate_intent(line)
         line['uncertain'] |= not line['speaker'] or line['intent'] == 'unknown'
-        if line['follows']=='new_scene' or re.search(r'私|僕|俺|あなた|お前|君[はが]',line['source']):
+        if line['follows']=='new_scene' or line['listener'] or re.search(
+                r'私|僕|俺|あなた|お前|君[はが]|[一-龯々ぁ-ゖァ-ヶー]+(?:は|が)',line['source']):
             topic = None
         current = topic_reference(line['source'],characters)
         if current:
             topic = current | {'region':r['id'],'position':i}
-            if topic['name'] not in scene['characters']:
+            if not topic['reading_only'] and topic['name'] not in scene['characters']:
                 scene['characters'].append(topic['name'])
         elif topic and valid and i-topic['position']<=3 and not re.search(r'[はが]',line['source']):
             line['topic'] = topic
@@ -180,7 +185,7 @@ def apply_scene(scene, regions):
             hints.append(line['intent'])
         if line['speaker'] and line['listener']:
             hints.append(line['speaker'] + ' to ' + line['listener'])
-        if topic := line.get('topic'):
+        if (topic := line.get('topic')) and not topic.get('reading_only'):
             hints.insert(0,topic['evidence'] + ' / ' + topic['name'] + ' is the possible third-person referent.')
         region['scene_hints'] = ['Possible context: ' + hint for hint in hints if hint][:3]
         style = {'surprise': 'surprise', 'narration': 'narration'}.get(line['intent'])

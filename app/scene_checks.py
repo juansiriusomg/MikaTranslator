@@ -13,7 +13,9 @@ _THREAT = re.compile(r"\b(?:or else|regret|pay for|hurt|ruin|kill|destroy|warned
                      r"覚えてろ|後悔|許さな|ただじゃ|ただでは|殺|痛い目|ぶっ|脅|さもないと",re.I)
 _FAREWELL = re.compile(r"\b(?:bye|goodbye|farewell|see you|take care|later|good night)\b|"
                        r"さよ[うー]?なら|またね|じゃあね|じゃあな|バイバイ|おやすみ|失礼します",re.I)
-_SECOND_PERSON = re.compile(r"\b(?:tú|te|ti|contigo|usted(?:es)?|[a-záéíóúñü]{2,}[aeií]rte)\b",re.I)
+_SECOND_PERSON = re.compile(r"\b(?:tú|te|ti|contigo|usted(?:es)?|"
+                            r"(?:a|para|sin|quiero|podemos|quieres|debo|debería|vamos|voy)\s+"
+                            r"[a-záéíóúñü]{1,}[aeií]rte)\b",re.I)
 _PERSON_CUE = re.compile(r"私|僕|俺|あなた|お前|君|きみ|あんた|そっち|こちら|自分|くれ|ください|ちょうだい")
 
 
@@ -73,6 +75,25 @@ def localized_difference(before, after):
     return lexical_unit(left[start:]) and lexical_unit(right[start:])
 
 
+def corroborate_topics(regions):
+    """A furigana reading can describe a place or an object. It alone cannot establish identity."""
+    by_id = {row['id']:row for row in regions}
+    result = []
+    for row in regions:
+        line = row.get('scene_line') or {}
+        topic = line.get('topic') or {}
+        if not topic.get('reading_only'):
+            result.append(row)
+            continue
+        question = by_id.get(topic.get('region'), {})
+        if (topic['evidence'] not in (question.get('original_with_readings') or question.get('original',''))
+                or not term_present(topic['name'],question.get('translation',''))):
+            line = {k:v for k,v in line.items() if k!='topic'}
+            row = row | {'scene_line':line}
+        result.append(row)
+    return result
+
+
 def reconsider_people(model, index, answers, context):
     """Seek an independent reading of high-risk ellipses. Do not send the suspect Spanish wording."""
     pending = {}
@@ -84,21 +105,31 @@ def reconsider_people(model, index, answers, context):
         topic = row['scene_line']['topic']
         pending[key] = {'original':row['original'],'topic_quote':topic['evidence'],'name':topic['name']}
     if not pending:
-        return
-    schema = record(quote={'type':'string'},referent=enum('third_party','speaker','listener','unknown'),
-                    spanish={'type':'string'})
+        return {}
+    schema = record(quote={'type':'string'},spanish={'type':'string'},role=enum('subject','object','neither','unknown'))
     prompt = (
-        'Resolve omitted Japanese subjects and objects using the entire dialogue. The earlier question '
-        'introduces a possible third person. Decide who is meant in each marked utterance. '
-        'Copy a literal quotation from that utterance. If the person being discussed is the referent, '
-        'select third_party and translate the utterance into natural Latin American Spanish explicitly '
-        'using the supplied name without guessing gender. Do not address that person directly. '
-        'Otherwise leave the Spanish field empty. No invented actions, facts, places or speakers.')
+        'Produce a competing Spanish reading of each marked Japanese line. First quote the exact target. '
+        'Translate it under this hypothesis: the named person is absent, and the speakers discuss that person. '
+        'Use the supplied name explicitly in Spanish. Do not use second person or guess gender. '
+        'Then classify the named person as subject or object of this line. An answer to a location question '
+        'can omit the absent subject. In a group proposal the speakers may be the subject and the absent '
+        'person the object. Use neither or unknown if unsupported. Do not invent actions, facts or places.')
     evidence = [r['original'][:180] for r in index.values()]
     votes = model.ask('referents',prompt,{'dialogue':evidence,'targets':pending,'nearby':list(context)[:2]},
                       record(**{k:schema for k in pending}),limit=100*len(pending)+90)
+    decisions = {}
     for key, vote in votes.items():
-        if (vote['referent']=='third_party' and term_present(pending[key]['name'],vote['spanish'])
-                and not disputed_person(index[key],vote['spanish'])):
+        status = 'candidate'
+        if vote['role'] not in ('subject','object'):
+            status = 'role_unclear'
+        elif not term_present(pending[key]['name'],vote['spanish']):
+            status = 'name_missing'
+        elif disputed_person(index[key],vote['spanish']):
+            status = 'person_conflict'
+        elif not vote['quote'].strip() or vote['quote'] not in pending[key]['original']:
+            status = 'quote_missing'
+        else:
             # Still needs an exact quote, the normal safeguards and a separate A/B vote.
             answers[key] = dict(source_quote=vote['quote'],meaning_es=vote['spanish'],issue='reference',action='correct')
+        decisions[key] = vote | {'status':status,'topic_quote':pending[key]['topic_quote']}
+    return decisions

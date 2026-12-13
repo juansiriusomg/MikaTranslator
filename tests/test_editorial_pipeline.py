@@ -84,6 +84,24 @@ class Answers:
 
 
 class SceneContractTests(unittest.TestCase):
+    def test_furigana_for_a_place_does_not_authorize_a_person_substitution(self):
+        from app.scene_checks import corroborate_topics, disputed_person
+        question = line('q','駅（えき）はどこ？','¿Dónde está la estación?',language='ja')
+        row = line('a','ここで待って。','Te espero aquí.',language='ja',
+                   scene_line=dict(evidence='ここ',topic=dict(name='Eki',region='q',
+                                   evidence='駅（えき）はどこ',reading_only=True)))
+        rows = corroborate_topics([question,row])
+        self.assertNotIn('topic',rows[-1]['scene_line'])
+        self.assertIn('topic',row['scene_line'])
+        self.assertFalse(disputed_person(row,'¡Qué suerte!'))
+        self.assertFalse(disputed_person(row,'La puerta es muy fuerte.'))
+
+    def test_new_subject_ends_the_previous_topic(self):
+        rows = [line('a','蓮（れん）はどこ？',language='ja'),
+                line('b','太郎が来た。', language='ja'), line('c','駅にいる。',language='ja')]
+        scene = plan_scene(Answers(),1,rows)
+        self.assertNotIn('topic',scene['lines']['c'])
+
     def test_faithful_label_does_not_veto_confirmed_local_changes_or_invite_rewrites(self):
         from app.scene_checks import localized_difference
         self.assertTrue(localized_difference('Pásalo a Leo.', 'Pásala a Leo.'))
@@ -131,7 +149,7 @@ class SceneContractTests(unittest.TestCase):
         self.assertFalse(disputed_person(row | {'recipient_id':'p1'}, 'Te espera.'))
         self.assertFalse(disputed_person(row,'Rin está en el parque.'))
         initial = {'1':dict(source_quote='公園',meaning_es=row['translation'],issue='faithful',action='keep')}
-        blind = {'1':dict(quote='公園',referent='third_party',spanish='Rin está en el parque.')}
+        blind = {'1':dict(quote='公園',role='subject',spanish='Rin está en el parque.')}
         for agrees in (True,False):
             model = Mock(model_path=Path('test.gguf'))
             def answer(task, instructions, data, *args, **kwargs):
@@ -146,6 +164,7 @@ class SceneContractTests(unittest.TestCase):
             model.ask.side_effect = answer
             report = review_batch(model,[row],{},review_flags)['a']
             self.assertEqual(report['verified'],agrees)
+            self.assertEqual(report['reference_check']['status'],'candidate')
             self.assertEqual(report['translation'],blind['1']['spanish'] if agrees else row['translation'])
         self.assertFalse(review_batch(Answers(),[row],{},review_flags,recheck=False)['a']['verified'])
 
@@ -356,6 +375,19 @@ class PipelineTests(unittest.TestCase):
         progress = self.store.editorial_progress(self.project)
         self.assertEqual(progress, dict(recognized=2, translated_pages=1, composing=0,
                                         supervised=1, validated=0, exceptions=1, preserved=1))
+
+    def test_identity_with_different_punctuation_never_counts_as_translated(self):
+        from PIL import Image
+        row = line('r','Stop!','Stop.',box=[50,60,190,140],glyph_boxes=[[50,60,190,140]])
+        page = self.seed(1,[row],'translated')
+        with Image.new('RGB',(320,220),'white') as image:
+            self.work.render(page,image=image)
+        saved = self.page()
+        self.assertEqual(saved['phase'],'review')
+        self.assertEqual(saved['regions'][0]['preserved_reason'],'translation_identity')
+        self.assertIn('coincide con el original',' '.join(saved['warnings']))
+        self.assertEqual(self.store.composition_counts(self.project)['translated'],0)
+        self.assertEqual(self.store.editorial_progress(self.project)['translated_pages'],0)
 
     def test_editorial_profile_change_reopens_secondary_but_not_confirmed_regions(self):
         credit = line('credit', 'Drawn by Sora', kind='credit')

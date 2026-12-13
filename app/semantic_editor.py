@@ -4,7 +4,7 @@ import re
 from .language_checks import comparable, japanese_review_flags, matching_terms, missing_negation, term_present
 
 from .narrative import source_with_readings
-from .scene_checks import disputed_person, localized_difference, reconsider_people
+from .scene_checks import corroborate_topics, disputed_person, localized_difference, reconsider_people
 from .scene_director import TEXT, digest, split_translation
 from .scene_model import enum, record
 
@@ -161,7 +161,7 @@ def review_batch(model, regions, glossary, checks, *, context=(), concise=False,
 
 
 def _review_units(model, regions, glossary, checks, *, context=(), concise=False, recheck=True):
-    index = {str(n): r for n, r in enumerate(regions, 1)}
+    index = {str(n): r for n, r in enumerate(corroborate_topics(regions), 1)}
     data = {k: line_payload(r, glossary) for k,r in index.items()}
     nearby = list(context)[:5]
     instructions = COMPARE if not concise else (
@@ -170,8 +170,7 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
         'If impossible keep the current draft with issue=faithful.')
     results = model.ask('concise' if concise else 'review', instructions, {'conversation': data, 'context': nearby},
                         record(**{i:JUDGMENT for i in index}), limit=min(1200, 160+len(index)*165))
-    if recheck and not concise:
-        reconsider_people(model,index,results,nearby)
+    references = reconsider_people(model,index,results,nearby) if recheck and not concise else {}
     reports, candidates, comparisons = {}, {}, {}
     for key, r in index.items():
         item, source, draft = results[key], data[key]['source'], data[key]['draft']
@@ -179,8 +178,10 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
         evidence = item['source_quote'].strip()
         report = {'region_id':r['id'], 'decision':action, 'category':category, 'evidence':evidence,
                   'verified':False, 'translation':draft, 'scene':r.get('scene_line', {}).get('scene'),
-                  'context_ids':[other['id'] for other in regions if other is not r], 'model':model.model_path.name}
+                  'context_ids':[other['id'] for other in regions if other['id'] != r['id']], 'model':model.model_path.name}
         reports[r['id']] = report
+        if key in references:
+            report['reference_check'] = references[key]
         if not grounded(evidence, source):
             report.update(decision='uncertain', reason='evidence')
             continue
@@ -219,6 +220,9 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
     if comparisons:
         policy = (VERIFY.replace('Equal variants = tie.', 'Among equally faithful variants select the shorter one.')
                   if concise else VERIFY + ' Never change phrasing just for variety. Preserve irony.')
+        if any('possible_referent' in pair for pair in comparisons.values()):
+            policy += (' Check the earlier location question. Prefer the option consistent with its topic. '
+                       'Reject a switch to addressing the listener unless supported by the Japanese.')
         vote = model.ask('compare', policy,
                          {'options':comparisons, 'context':[item['source'] for item in data.values()] + nearby[:2]},
                          record(**{i:BALLOT for i in comparisons}), limit=110*len(comparisons)+80)

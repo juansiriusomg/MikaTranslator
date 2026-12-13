@@ -719,7 +719,8 @@ class Work:
                         if region.get('semantic_review',{}).get('translation') != clean:
                             region.pop('semantic_review',None)
                             region.setdefault('review',[]).append('La traducción se limpió después de la revisión.')
-                if reason in ('invariant_measurement','excluded_by_profile'):
+                if reason in ('invariant_measurement','excluded_by_profile','translation_identity',
+                              'model_scaffold','uncorroborated_ocr'):
                     region['preserved_reason'] = reason
                 layers.append(region | {'skip': True, 'composition_exclusion': reason} if reason else region)
             output, warnings = imaging.render_page(
@@ -801,6 +802,10 @@ class Work:
             reason = region.get('composition_exclusion')
             if reason == 'model_scaffold':
                 warnings.append(f"{region['id']}: el modelo devolvió una etiqueta en lugar del diálogo.")
+            if (reason == 'translation_identity' and region.get('translation_engine') != 'Glosario de la obra'
+                    and not region.get('name_evidence') and not region.get('review')
+                    and not (decision.get('verified') and decision.get('translation') == region.get('translation'))):
+                warnings.append(f"{region['id']}: el resultado coincide con el original. Comprueba la traducción.")
             if region.get('skip') and not (region.get('sfx_hold') or _retained_weak_ocr(region)
                                            or reason == 'translation_identity'):
                 continue
