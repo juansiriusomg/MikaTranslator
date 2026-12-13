@@ -115,8 +115,75 @@ def _effect_category(reading):
     return 'sfx'
 
 
+def mark_repeated_strokes(image, regions):
+    """Look for a regularly spaced run of matching oblique strokes in illustrated backgrounds."""
+    from collections import defaultdict
+    import cv2
+    import numpy as np
+
+    groups = defaultdict(list)
+    for region in regions:
+        if (region.get('kind')!='unknown' or region.get('manual') or region.get('manual_translation')
+                or region.get('detected_style') or region.get('ocr_candidate') or region.get('vertical')
+                or not region.get('box') or len(region.get('glyph_boxes',()))!=1
+                or (region.get('confidence') or 0) >= .91
+                or not re.fullmatch(r'[一ー—–|lI1/\\-]?',region.get('original','').strip())):
+            continue
+        l,t,r,b = region['box']
+        if min(r-l,b-t)<12 or max(r-l,b-t)>.18*max(image.size):
+            continue
+        groups[region.get('panel_id')].append(region)
+    found = []
+    for candidates in groups.values():
+        if len(candidates)<5:
+            continue
+        items = sorted(candidates,key=lambda r:r['box'][0])
+        for start in range(len(items)-4):
+            rows = items[start:start+5]
+            boxes = np.asarray([r['box'] for r in rows])
+            sizes = boxes[:,2:]-boxes[:,:2]
+            step = np.diff((boxes[:,2:]+boxes[:,:2])*.5,axis=0)
+            if (np.any(sizes.max(axis=0)>1.20*sizes.min(axis=0)) or np.any(step[:,0]<sizes[:-1,0])
+                    or np.abs(step-np.median(step,axis=0)).max()>max(4,.08*np.median(step[:,0]))
+                    or np.median([(r.get('confidence') or 0) for r in rows])>.79):
+                continue
+            tiles = []
+            for row in rows:
+                with image.crop(row['box']) as crop:
+                    tile = np.asarray(crop.convert('L').resize((32,32)),dtype=np.float32)
+                if tile.std()<12:
+                    break
+                tiles.append((tile-tile.mean())/tile.std())
+            if len(tiles)!=5:
+                continue
+            template = np.median(tiles,axis=0)
+            if min(float((tile*template).mean()) for tile in tiles)<.72:
+                continue
+            # Require a long, diagonal, straight edge. Repeated letters, bars, ordinary
+            # numerals and punctuation alone are insufficient evidence of a drawing.
+            edges = cv2.Canny(np.clip(127+template*38,0,255).astype('uint8'),45,110)
+            lines = cv2.HoughLinesP(edges,1,np.pi/180,15,minLineLength=21,maxLineGap=2)
+            if lines is None or not any(min(abs(x2-x1),abs(y2-y1))>=10 for x1,y1,x2,y2 in lines.reshape(-1,4)):
+                continue
+            for row in rows:
+                if not row.get('graphic_pattern'):
+                    row['graphic_pattern'] = {'source':row['original'],'box':list(row['box']),
+                        'group':[r['id'] for r in rows],'type':'parallel_strokes'}
+                    found.append(row['id'])
+    return found
+
+
+def repeated_graphic(region):
+    pattern = region.get('graphic_pattern') or {}
+    return (pattern.get('type') == 'parallel_strokes' and region.get('kind') == 'unknown'
+            and not region.get('manual') and not region.get('manual_translation')
+            and pattern.get('source') == region.get('original') and pattern.get('box') == region.get('box'))
+
+
 def _classify(region, original, source_context, directive):
     kind = region.get('kind')
+    if repeated_graphic(region):
+        return 'non_text', 'Patrón de trazos oblicuos repetidos y equidistantes en el dibujo.', ''
     if not original:
         if kind == 'non_text' and region.get('manual'):
             return 'non_text', 'Elemento gráfico confirmado manualmente.', ''

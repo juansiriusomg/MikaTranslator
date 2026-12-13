@@ -418,7 +418,8 @@ def references(text: str, context: Sequence[str] | str | None, glossary: Mapping
             address = record.get("address", "") if title in ("さん", "さま", "様") else ""
             kind, evidence = "character", f"{written} → {' '.join(filter(None, (address, display)))}"
             identity_id = record.get("id", "")
-        elif title and not inline and alias in dictionary and alias not in SHORT_NAME_CANDIDATES:
+        elif (title and not inline and alias in dictionary and alias not in SHORT_NAME_CANDIDATES
+              and not glossary.get(alias) and not _written_reading(alias,sources)):
             # Let the model romanize an unconfirmed full name; a dictionary entry alone is not a preferred name.
             continue
         elif inline:

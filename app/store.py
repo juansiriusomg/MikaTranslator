@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .characters import alias_profiles, cast_records
-from .narrative import excerpts, observations
+from .narrative import excerpts, observations, source_with_readings
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +25,10 @@ PROFILES = {
     'night': {'threads': 5, 'context_tokens': 2048, 'window': 2, 'memory_floor_mib': 4000, 'vram_floor_mib': 768},
 }
 DEFAULTS = {'mode': 'quality', 'backend': 'auto', 'model_path': '', 'source': 'auto', 'direction': 'rtl', 'target': 'es',
-            'notifications': True, 'translate_sfx': True}
+            'notifications': True, 'translate_sfx': True, 'editorial_enabled': True,
+            'editorial_profile': 'natural', 'editorial_model': 'auto', 'scene_batch': 6,
+            'editorial_retries': 1, 'visual_budget': 1, 'recovery_budget': 3,
+            'post_ocr_budget': 2, 'supervision_retries': 3}
 ACTIVE = ('running', 'pausing', 'stopping')
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects(
@@ -386,9 +389,13 @@ class Store:
             previous = json.loads(row[0])
             db.execute('UPDATE projects SET options=? WHERE id=?', (encode(previous | changes), identifier))
             defaults = {'sfx_preference': 'natural', 'sfx_overrides': {}}
-            if any(key in changes and changes[key] != previous.get(key, default) for key, default in defaults.items()):
-                return self._refresh_regions(db, identifier, lambda region: region.get('kind') == 'sfx'
-                                             or bool(region.get('sfx_review')))
+            effects = any(key in changes and changes[key] != previous.get(key, default) for key, default in defaults.items())
+            profile = changes.get('editorial_profile', 'natural') != previous.get('editorial_profile', 'natural')
+            profile = profile and 'editorial_profile' in changes
+            if effects or profile:
+                return self._refresh_regions(db, identifier, lambda region:
+                    (effects and (region.get('kind') == 'sfx' or bool(region.get('sfx_review'))))
+                    or (profile and region.get('editorial', {}).get('priority') == 'secondary'))
             return 0, 0
 
     def confirm_cast(self, identifier, records):
@@ -429,7 +436,8 @@ class Store:
             regions = json.loads(page['regions'])
             requested = [region for region in regions if not any(region.get(key) for key in
                          ('manual_translation', 'skip', 'refresh_translation'))
-                         and (region.get('translated_from') or page['phase'] == 'translating') and predicate(region)]
+                         and (region.get('translated_from') or region.get('editorial_preserve')
+                              or page['phase'] == 'translating') and predicate(region)]
             if requested:
                 for region in requested:
                     region['refresh_translation'] = True
@@ -495,6 +503,8 @@ class Store:
                 SELECT COUNT(*) FILTER (WHERE COALESCE(json_extract(region.value, '$.manual'), 0)=0) AS detected,
                     COUNT(*) FILTER (WHERE LENGTH(TRIM(COALESCE(json_extract(region.value, '$.translation'), '')))>0
                         AND COALESCE(json_extract(region.value, '$.skip'), 0)=0
+                        AND COALESCE(json_extract(region.value, '$.editorial_preserve'), 0)=0
+                        AND COALESCE(json_extract(region.value, '$.preserved_reason'), '')=''
                         AND COALESCE(json_extract(region.value, '$.sfx_hold'), 0)=0
                         AND (json_extract(region.value, '$.manual_translation')=1 OR
                              TRIM(json_extract(region.value, '$.translation')) COLLATE NOCASE <>
@@ -506,6 +516,34 @@ class Store:
                 WHERE project_id=?1 AND phase IN ('done','review') AND translated_image IS NOT NULL
             ) SELECT * FROM region_counts, placements""", (identifier,)).fetchone()
             return dict(row)
+
+    def editorial_progress(self, identifier):
+        with self.connect() as db:
+            summary = db.execute("""SELECT
+                COUNT(*) FILTER (WHERE phase NOT IN ('pending','detecting','error')
+                    OR json_type(diagnostics, '$.detection')='object') AS recognized,
+                COUNT(*) FILTER (WHERE phase IN ('translated','revising','rendering','done','review')
+                    AND EXISTS (SELECT 1 FROM json_each(regions) r WHERE
+                        LENGTH(TRIM(json_extract(r.value, '$.translation')))>0
+                        AND NOT COALESCE(json_extract(r.value, '$.editorial_preserve'),0)
+                        AND NOT COALESCE(json_extract(r.value, '$.skip'),0)
+                        AND NOT COALESCE(json_extract(r.value, '$.sfx_hold'),0)
+                        AND COALESCE(json_extract(r.value, '$.preserved_reason'), '')=''
+                        AND (json_extract(r.value,'$.manual_translation')=1 OR
+                             TRIM(json_extract(r.value,'$.translation')) COLLATE NOCASE <>
+                             TRIM(COALESCE(json_extract(r.value,'$.original'),''))))) AS translated_pages,
+                COUNT(*) FILTER (WHERE phase='rendering') AS composing,
+                COUNT(*) FILTER (WHERE phase IN ('done','review')
+                    AND json_type(diagnostics,'$.supervision')='object') AS supervised,
+                COUNT(*) FILTER (WHERE phase='done') AS validated,
+                COUNT(*) FILTER (WHERE phase IN ('review','error')) AS exceptions,
+                COALESCE(SUM((SELECT COUNT(*) FROM json_each(regions) r
+                    WHERE json_extract(r.value,'$.editorial_preserve')=1
+                    OR json_extract(r.value,'$.preserved_reason') IN ('excluded_by_profile','invariant_measurement')
+                    OR json_extract(r.value,'$.translation_engine')='Medidas conservadas'
+                    OR json_extract(r.value,'$.skip')=1)),0) AS preserved
+                FROM pages WHERE project_id=?""", (identifier,)).fetchone()
+            return dict(summary)
 
     def next_page(self, identifier):
         with self.connect() as db:
@@ -620,13 +658,16 @@ class Store:
             new_regions = (apply_region_changes(baseline, regions, json.loads(old['regions']))
                            if baseline is not None else copy.deepcopy(regions))
             if phase == 'translated' and any(r.get('original') and (r.get('refresh_translation')
-                    or not (r.get('translation') or r.get('skip') or r.get('sfx_hold'))) for r in new_regions):
+                    or not (r.get('translation') or r.get('skip') or r.get('sfx_hold')
+                            or r.get('editorial_preserve'))) for r in new_regions):
                 phase = 'ocr'
             if clear_auto:
                 for region in new_regions:
                     if not region.get('manual_translation'):
                         for key in ('translation', 'initial_translation', 'alternative', 'translated_from',
                                     'translation_engine', 'review', 'reviewer', 'name_evidence', 'model_draft',
+                                    'semantic_review', 'scene_line', 'scene_hints', 'join_next', 'continuity',
+                                    'concise_translation', 'concise_review', 'editorial_preserve', 'editorial','preserved_reason',
                                     'refresh_translation', 'sfx_review', 'sfx_hold', 'sfx_style_guess'):
                             region.pop(key, None)
             new = encode(new_regions)
@@ -690,6 +731,30 @@ class Store:
             db.execute('DELETE FROM narrative_notes WHERE project_id=?', (identifier,))
             db.executemany('''INSERT INTO narrative_notes(project_id,kind,description,first_page,region_id,confirmed)
                 VALUES(?,?,?,?,?,?)''', [(identifier, *note) for note in notes])
+
+    def scene_history(self, identifier, before, limit=40):
+        """Read only completed scenes still supported by their source regions, including next-page fragments."""
+        result, sources = [], {}
+        with self.connect() as db:
+            rows = db.execute("""SELECT number, json_extract(diagnostics,'$.scenes') AS scenes
+                FROM pages WHERE project_id=? AND number<? AND phase IN ('done','review')
+                AND json_type(diagnostics, '$.scenes')='array' ORDER BY number DESC LIMIT ?""",
+                (identifier, before, limit))
+            for row in rows:
+                for scene in json.loads(row['scenes']):
+                    for line in scene.get('lines', {}).values():
+                        page = line['page']
+                        if page not in sources:
+                            raw = db.execute('SELECT regions FROM pages WHERE project_id=? AND number=?',
+                                             (identifier,page)).fetchone()
+                            sources[page] = {r['id']:source_with_readings(r) for r in json.loads(raw[0]) if
+                                            not r.get('skip') and not r.get('refresh_translation')} if raw else {}
+                        key = line['id'].removeprefix(f'p{page}:')
+                        if sources[page].get(key) != line['source']:
+                            break
+                    else:
+                        result.append(scene)
+        return result
 
     def prior_dialogues(self, identifier, before, limit=40):
         with self.connect() as db:

@@ -8,7 +8,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from app.art_lettering import layout_effect
-from app.editorial_style import CATEGORIES, PRIORITIES, STYLES, _FILES, _FONTS, apply_editorial, prepare_lettering
+from app.editorial_style import (CATEGORIES, PRIORITIES, STYLES, _FILES, _FONTS, apply_editorial,
+                                 mark_repeated_strokes, prepare_lettering)
 from app.expressive_symbols import relocate_symbol, split_symbols
 from app.imaging import _font, _font_covers, render_page
 
@@ -126,6 +127,75 @@ class EditorialTests(unittest.TestCase):
         self.assertTrue(prepare_lettering(page, item)['editorial_font'].endswith('ComicNeue-Bold.ttf'))
         item['translation'] = '挨拶'
         self.assertNotIn('editorial_font', prepare_lettering(page, item))
+
+
+class RepeatedStrokeTests(unittest.TestCase):
+    @staticmethod
+    def sample(count=5, glyph=None):
+        page = Image.new('RGB', (360, 100), 'white')
+        draw = ImageDraw.Draw(page)
+        rows = []
+        for i in range(count):
+            x = 12 + 48*i
+            box = [x, 30, x+32, 62]
+            if glyph:
+                draw.text((x+16, 46), glyph, anchor='mm', fill='black',
+                          font=ImageFont.truetype(str(_FONTS / _FILES['comic']), 32))
+            else:
+                draw.line((x+2, 59, x+29, 32), fill='black', width=4)
+            rows.append(dict(id=f'r{i}', original=glyph or '一', kind='unknown', panel_id='a',
+                             confidence=.68, box=box, glyph_boxes=[box.copy()]))
+        return page, rows
+
+    def test_oblique_run_preserves_the_illustration_and_ocr_evidence(self):
+        page, rows = self.sample(count=7)
+        before = deepcopy(rows)
+        self.assertCountEqual(mark_repeated_strokes(page, rows), [r['id'] for r in rows])
+        self.assertEqual(mark_repeated_strokes(page, rows), [])
+        self.assertEqual([{k: v for k, v in row.items() if k != 'graphic_pattern'} for row in rows], before)
+        for profile in ('natural', 'exhaustive'):
+            apply_editorial(rows, {'editorial_profile': profile})
+            for row in rows:
+                self.assertIn(row['id'], row['graphic_pattern']['group'])
+                self.assertEqual(row['editorial']['category'], 'non_text')
+                self.assertTrue(row['editorial_preserve'])
+        rows[0]['original'] = '一緒に行こう'
+        rows[1]['box'][0] += 1
+        rows[2]['manual_translation'] = True
+        apply_editorial(rows, {})
+        self.assertFalse(any(r['editorial_preserve'] for r in rows[:3]))
+
+    def test_dialogue_manual_edits_and_other_panels_break_the_run(self):
+        for change in (dict(kind='dialogue'), dict(kind='sign'), dict(manual=True),
+                       dict(manual_translation=True, translation='Uno'), dict(confidence=.98),
+                       dict(vertical=True), dict(original='12'), dict(panel_id='b')):
+            with self.subTest(change=change):
+                page, rows = self.sample()
+                rows[2].update(change)
+                before = deepcopy(rows)
+                self.assertEqual(mark_repeated_strokes(page, rows), [])
+                self.assertEqual(rows, before)
+
+    def test_unrelated_ink_or_irregular_spacing_breaks_the_run(self):
+        page, rows = self.sample()
+        x, y, right, bottom = rows[2]['box']
+        page.paste(page.crop((x, y, right, bottom)).transpose(Image.Transpose.FLIP_LEFT_RIGHT), (x, y))
+        self.assertEqual(mark_repeated_strokes(page, rows), [])
+        page, rows = self.sample()
+        tile = page.crop((x, y, right, bottom))
+        page.paste('white', (x, y, right, bottom))
+        page.paste(tile, (x+10, y))
+        rows[2]['box'] = [x+10, y, right+10, bottom]
+        self.assertEqual(mark_repeated_strokes(page, rows), [])
+
+    def test_repeated_glyphs_and_isolated_slashes_are_not_background(self):
+        for glyph in ('1', 'I', '-', '!'):
+            with self.subTest(glyph=glyph):
+                page, rows = self.sample(glyph=glyph)
+                self.assertEqual(mark_repeated_strokes(page, rows), [])
+        page, rows = self.sample(count=1)
+        rows[0]['original'] = '/'
+        self.assertEqual(mark_repeated_strokes(page, rows), [])
 
 
 _HEART = [(0, 5), (2, 2), (6, 0), (9, 1), (12, 4), (15, 1), (18, 0), (22, 2),

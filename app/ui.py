@@ -20,11 +20,12 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
 
 from .auto_resume import ResourceWait, limits_for_pause
 from .editor import Editor
+from .editorial_style import EDITORIAL_PROFILES
 from .narrative import KINDS
 from .resources import Monitor, OwnedJob, terminate_owned_tree, worker_python
-from .review_summary import read_review_summary
+from .review_summary import describe_turn, read_review_summary
 from .sfx import SFX_PREFERENCES
-from .store import ACTIVE, DATA, ROOT, Store
+from .store import ACTIVE, DATA, DEFAULTS, ROOT, Store
 from .viewer import Viewer
 
 
@@ -33,7 +34,7 @@ STATUS = {'ready': 'Lista', 'queued': 'En cola', 'running': 'Procesando', 'pausi
           'review': 'Requiere revisión', 'error': 'Error', 'pending': 'Pendiente', 'detecting': 'Detección y OCR',
           'ocr': 'OCR guardado', 'translating': 'Traduciendo', 'translated': 'Traducción preliminar',
           'revising': 'Revisando traducción', 'rendering': 'Reconstruyendo y componiendo', 'approved': 'Revisión confirmada'}
-MODES = {'light': 'Ligero', 'balanced': 'Equilibrado', 'quality': 'Máxima calidad automática', 'night': 'Nocturno'}
+MODES = {'light': 'Ligero', 'balanced': 'Equilibrado', 'quality': 'Máxima calidad editorial automática', 'night': 'Nocturno'}
 LANGUAGES = {'auto': 'Automático por región', 'ja': 'Japonés', 'en': 'Inglés', 'es': 'Español',
              'ko': 'Coreano', 'zh': 'Chino simplificado', 'zh-TR': 'Chino tradicional', 'fr': 'Francés',
              'pt': 'Portugués', 'it': 'Italiano', 'de': 'Alemán', 'ru': 'Ruso'}
@@ -328,7 +329,8 @@ class Studio(QMainWindow):
         navigation.addStretch()
         self.profile = combo(MODES)
         self.profile.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.profile.setMinimumContentsLength(9)
+        self.profile.setMinimumContentsLength(24)
+        self.profile.currentTextChanged.connect(self.profile.setToolTip)
         self.profile.currentIndexChanged.connect(self.profile_changed)
         navigation.addWidget(self.profile)
         middle.addLayout(navigation)
@@ -415,7 +417,10 @@ class Studio(QMainWindow):
                  f"Memoria · {sample['ram_free']} / {sample['ram_total']} MiB disponibles", f'Disco · {free_disk:.1f} GiB libres',
                  f"GGUF principal · {'presente' if (ROOT / 'models' / 'Hy-MT3-1.8B-Q4_K_M.gguf').is_file() else 'pendiente'}",
                  f"Motor Vulkan · {'presente' if (ROOT / '.runtime' / 'llama-vulkan' / 'llama-server.exe').is_file() else 'pendiente'}",
-                 f"Revisor Qwen · {'presente' if (ROOT / 'models' / 'Qwen3.5-2B-Q4_K_M.gguf').is_file() else 'opcional'}",
+                 f"PLaMo 3 Translate 2B · {'presente' if (ROOT / 'models' / 'plamo-3-translate-2b-Q4_K_M.gguf').is_file() else 'pendiente'}",
+                 f"Qwen3.5 2B · {'presente' if (ROOT / 'models' / 'Qwen3.5-2B-Q4_K_M.gguf').is_file() else 'pendiente'}",
+                 f"Qwen3.5 4B · {'presente' if (ROOT / 'models' / 'Qwen3.5-4B-Q4_K_M.gguf').is_file() else 'pendiente'}",
+                 f"Proyector 4B · {'presente' if (ROOT / 'models' / 'Qwen3.5-4B-mmproj-F16.gguf').is_file() else 'pendiente'}",
                  'Ejecuta DIAGNOSTICO.bat -VerifyModel para verificar los archivos instalados.']
         dialog = QDialog(self)
         dialog.setWindowTitle('Diagnóstico local')
@@ -453,7 +458,7 @@ class Studio(QMainWindow):
         self.model.setReadOnly(True)
         self.ja_model.setReadOnly(True)
         self.model.setPlaceholderText('Hy-MT3 1.8B Q4_K_M')
-        self.ja_model.setPlaceholderText('Usar el modelo general')
+        self.ja_model.setPlaceholderText('Automático · PLaMo 3 o general')
         pick = QHBoxLayout()
         pick.addWidget(self.model, 1)
         pick.addWidget(button('…', self.choose_model))
@@ -483,17 +488,35 @@ class Studio(QMainWindow):
                            ('Hilos', self.threads), ('Contexto', self.context),
                            ('Páginas vecinas', self.context_window), ('Efectos sonoros', self.sfx_preference), ('Muestreo', self.interval)):
             form.addRow(name, item)
+        self.editorial_profile = combo(EDITORIAL_PROFILES)
+        self.editorial_model = combo({'auto': 'Automático', '2B': 'Qwen3.5 2B', '4B': 'Qwen3.5 4B'})
+        self.editorial_model.setToolTip('En automático se prioriza 2B para escenas y 4B para revisión. '
+                                       'La visión requiere el proyector correspondiente y suficiente memoria libre.')
+        form.addRow('Edición', self.editorial_profile)
+        form.addRow('Modelo editorial', self.editorial_model)
+        self.editorial_limits = {}
+        for key, label, low, high in (
+                ('scene_batch', 'Diálogos por grupo', 2, 8),
+                ('editorial_retries', 'Segunda lectura semántica', 0, 1),
+                ('recovery_budget', 'Recortes de recuperación', 0, 12),
+                ('visual_budget', 'Consultas visuales por página', 0, 2),
+                ('post_ocr_budget', 'Recortes de OCR final', 0, 12),
+                ('supervision_retries', 'Recomposiciones locales', 0, 12)):
+            self.editorial_limits[key] = control = QSpinBox()
+            control.setRange(low, high)
+            form.addRow(label, control)
         layout.addLayout(form)
         self.theme = QCheckBox('Tema claro')
         self.notifications = QCheckBox('Notificaciones locales')
         self.secondary_ocr = QCheckBox('Consultar OCR de Windows en recortes dudosos')
-        self.reviewer_enabled = QCheckBox('Revisión lingüística experimental en máxima calidad')
+        self.editorial_enabled = QCheckBox('Análisis y revisión con IA local')
+        self.editorial_enabled.setToolTip('Máxima calidad y nocturno, con traducción GGUF al español.')
         self.auto_resume_setting = QCheckBox('Reanudar automáticamente tras una pausa por recursos')
         self.auto_resume_setting.setToolTip('Reanuda en esta sesión cuando la memoria y la temperatura tienen margen estable.')
         layout.addWidget(self.theme)
         layout.addWidget(self.notifications)
         layout.addWidget(self.secondary_ocr)
-        layout.addWidget(self.reviewer_enabled)
+        layout.addWidget(self.editorial_enabled)
         layout.addWidget(self.auto_resume_setting)
         self.category_checks = {}
         for key, name in (('translate_sfx', 'Traducir onomatopeyas'), ('translate_signs', 'Traducir carteles'),
@@ -534,7 +557,11 @@ class Studio(QMainWindow):
         self.notifications.setChecked(settings.get('notifications', True))
         self.auto_resume_setting.setChecked(settings.get('auto_resume_resources', False))
         self.secondary_ocr.setChecked(options.get('secondary_ocr', False))
-        self.reviewer_enabled.setChecked(options.get('reviewer_enabled', False))
+        self.editorial_enabled.setChecked(options.get('editorial_enabled', True))
+        set_combo(self.editorial_profile, options.get('editorial_profile', 'natural'))
+        set_combo(self.editorial_model, options.get('editorial_model', 'auto'))
+        for key, control in self.editorial_limits.items():
+            control.setValue(options.get(key, DEFAULTS[key]))
         for key, control in self.category_checks.items():
             control.setChecked(options.get(key, True))
         self.theme.setChecked(settings.get('light_theme', False))
@@ -542,6 +569,9 @@ class Studio(QMainWindow):
 
     def choose_model(self, field=None):
         path, _ = QFileDialog.getOpenFileName(self, 'Modelo local GGUF', str(ROOT / 'models'), 'Modelo GGUF (*.gguf)')
+        if path and 'mmproj' in Path(path).name.lower():
+            self.toast('El proyector de visión se carga con su modelo Qwen.')
+            return
         if path:
             (field if field is not None else self.model).setText(path)
 
@@ -554,7 +584,12 @@ class Studio(QMainWindow):
         listing = QListWidget()
         location = ROOT / 'models'
         for path in sorted(location.glob('*.gguf')):
-            label = ' · revisor experimental' if path.name.startswith('Qwen3.5-2B') else ''
+            if 'mmproj' in path.name.lower():
+                continue
+            label = (' · análisis de escena' if path.name.startswith('Qwen3.5-2B') else
+                     ' · revisión bilingüe' if path.name.startswith('Qwen3.5-4B') else '')
+            if label and (location / (path.name.split('-Q4')[0] + '-mmproj-F16.gguf')).is_file():
+                label += ' y visión'
             item = QListWidgetItem(f'{path.name} · {path.stat().st_size / (1024**2):,.0f} MiB{label}')
             item.setData(IDENTIFIER, str(path))
             listing.addItem(item)
@@ -584,7 +619,10 @@ class Studio(QMainWindow):
                   'gpu_layers': self.gpu_layers.value() if self.gpu_layers.value() >= 0 else None,
                   'sfx_preference': self.sfx_preference.currentData(),
                   'secondary_ocr': self.secondary_ocr.isChecked(),
-                  'reviewer_enabled': self.reviewer_enabled.isChecked(),
+                  'editorial_enabled': self.editorial_enabled.isChecked(),
+                  'editorial_model': self.editorial_model.currentData(),
+                  'editorial_profile': self.editorial_profile.currentData(),
+                  **{key: control.value() for key, control in self.editorial_limits.items()},
                   **{key: control.isChecked() for key, control in self.category_checks.items()}}
         limits = (('memory_floor_mib', self.ram_reserve), ('vram_floor_mib', self.vram_reserve),
                   ('threads', self.threads), ('context_tokens', self.context), ('window', self.context_window))
@@ -603,7 +641,7 @@ class Studio(QMainWindow):
         self.store.configure(preferences)
         self.resources_timer.setInterval(preferences['metrics_interval'])
         QApplication.instance().setStyleSheet(stylesheet(preferences['light_theme']))
-        self.toast(f'Ajustes guardados. {count} efectos pendientes de actualizar.' if count else 'Ajustes guardados.')
+        self.toast(f'Ajustes guardados. {count} regiones pendientes de actualizar.' if count else 'Ajustes guardados.')
 
     def graphs_changed(self, enabled, save=True):
         self.graph.setVisible(enabled)
@@ -1367,7 +1405,7 @@ class Studio(QMainWindow):
         identifier = self.project_id
         dialog = QDialog(self)
         dialog.setWindowTitle('Memoria narrativa')
-        dialog.resize(680, 440)
+        dialog.resize(720, 560)
         layout = QVBoxLayout(dialog)
         hint = text_label('Una nota por línea con el formato tipo | página | región | descripción. Usa ? antes del tipo para guardar una duda.')
         hint.setWordWrap(True)
@@ -1379,7 +1417,23 @@ class Studio(QMainWindow):
         notes.setPlaceholderText('personaje | 2 | | Akira lleva la llave y evita hablar de la estación.')
         notes.setPlainText('\n'.join(f"{'' if item['confirmed'] else '?'}{item['kind']} | {item['first_page'] or ''} | {item['region_id'] or ''} | {item['description']}" for item in previous))
         layout.addWidget(notes)
-        extracts = self.store.page_memory(identifier, self.page_number or len(self.store.pages(identifier)))
+        through = self.page_number or len(self.store.pages(identifier))
+        extracts = self.store.page_memory(identifier, through)
+        scenes = self.store.scene_history(identifier, through + 1)
+        if scenes:
+            layout.addWidget(text_label('ESCENAS · HIPÓTESIS DEL MODELO Y CITAS ORIGINALES', 'section'))
+            scene_list = QPlainTextEdit()
+            scene_list.setReadOnly(True)
+            entries = []
+            for scene in scenes:
+                entries.append(f"P. {scene['pages'][0]} · {scene.get('model', 'Local')}")
+                for key, label in [('event', 'Suceso'), ('relationship', 'Relación'), ('reference', 'Referencia')]:
+                    if quote := scene.get('inferences', {}).get(key):
+                        entries.append(f'  {label} · {quote}')
+                for line in scene['lines'].values():
+                    entries.append(f"  {line['id']} · {describe_turn(line)} · {line['source']}")
+            scene_list.setPlainText('\n'.join(entries))
+            layout.addWidget(scene_list)
         summary = QListWidget()
         summary.setMaximumHeight(100)
         for item in extracts[:5]:
@@ -1766,10 +1820,13 @@ class Studio(QMainWindow):
         now = time.monotonic()
         identifier, previous = self.composition_refresh
         if identifier != self.project_id or now - previous >= 2:
-            counts = self.store.composition_counts(self.project_id)
+            counts = self.store.composition_counts(self.project_id) | self.store.editorial_progress(self.project_id)
             self.composition_refresh = self.project_id, now
-            self.composition_label.setText('Regiones · {detected} detectadas · {translated} traducidas · '
-                                           '{composed} compuestas · {recovered} recuperadas'.format(**counts))
+            self.composition_label.setText('Páginas · {recognized} con OCR · {translated_pages} con traducción · '
+                                           '{composing} en composición · {supervised} supervisadas · '
+                                           '{exceptions} con excepciones\nRegiones · {detected} detectadas · '
+                                           '{translated} traducidas · {composed} compuestas · {recovered} recuperadas · '
+                                           '{preserved} conservadas'.format(**counts))
         self.composition_label.show()
 
     def tick(self):

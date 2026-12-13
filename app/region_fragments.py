@@ -13,6 +13,8 @@ _TRANSLATION = (
     'manual_translation', 'request_alternative', 'alternative', 'review', 'reviewer',
     'name_evidence', 'model_draft', 'refresh_names', 'refresh_translation',
     'sfx_review', 'sfx_hold', 'sfx_style_guess',
+    'scene_line', 'scene_hints', 'visual_directive', 'join_next', 'continuity', 'editorial',
+    'editorial_preserve', 'preserved_reason', 'semantic_review', 'concise_translation', 'concise_review', 'ocr_second_pass',
 )
 
 

@@ -559,6 +559,36 @@ _SHORT_ENGLISH_CUES = frozenset(
 )
 
 
+def _contextual_latin_labels(regions):
+    """Resolve short labels only when language ranking and separate, longer text agree."""
+    # Freeze the witnesses so a recovered label cannot legitimize the next one.
+    witnesses = [(i, r['id'], r['language'], set(re.findall(r'[a-z]{4,}', r['original'].casefold())))
+                 for i,r in enumerate(regions) if r.get('language') in {'en','es','fr','it','pt','de'}
+                 and len(r.get('original','').split()) >= 3 and not r.get('skip') and not r.get('manual')]
+    if not witnesses:
+        return
+    for i, region in enumerate(regions):
+        text = region.get('original', '').strip()
+        if (region.get('language') != 'unknown' or region.get('manual') or region.get('skip')
+                or region.get('kind') not in ('art_text','sign','title','unknown')
+                or not text.isascii() or not 2 <= len(text.split()) <= 6):
+            continue
+        terms = {w for w in re.findall(r'[a-z]+', text.casefold()) if len(w) >= 4}
+        evidence = [(key,tag,sorted(terms & words)) for j,key,tag,words in witnesses
+                    if abs(i-j) <= 4 and terms & words]
+        if not evidence or len({tag for _,tag,_ in evidence}) != 1:
+            continue
+        identifier = _language_identifier()
+        ranked = identifier.rank(text) if identifier else []
+        if (len(ranked) < 2 or ranked[0][0] != evidence[0][1] or ranked[0][1] < .35
+                or ranked[0][1] - ranked[1][1] < .12):
+            continue
+        region['language_evidence'] = {'previous':'unknown','region':evidence[0][0],
+                                       'terms':evidence[0][2],'score':float(ranked[0][1])}
+        region['language'] = ranked[0][0]
+        region['flags'] = [flag for flag in region.get('flags', ()) if flag != 'Idioma sin determinar']
+
+
 def _language(text: str, manual: str, rtl: bool) -> str:
     if manual:
         return manual
@@ -1666,6 +1696,13 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
         regions = _merge_effect_readings(regions, recovered, trace)
     if secondary_ocr:
         _windows_ocr(image, regions)
+    if hybrid and not manual:
+        _contextual_latin_labels(regions)
+        if trace is not None:
+            resolved = {r['id']:r for r in regions if r.get('language_evidence')}
+            for group in trace.get('groups', ()):
+                if item := resolved.get(group['region_id']):
+                    group.update(language=item['language'], language_evidence=item['language_evidence'])
     return regions
 
 

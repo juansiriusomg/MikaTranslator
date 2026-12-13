@@ -7,13 +7,16 @@ import uuid
 from pathlib import Path
 import shutil
 
-from . import imaging
+from . import imaging, editorial_pipeline as editorial
 from .characters import cast_context
+from .editorial_style import repeated_graphic
+from .language_checks import japanese_review_flags, matching_terms, term_present
 from .narrative import contextual_translation, cues, memory_snippets, source_with_readings
 from .repair_cache import RepairCache
+from .review_summary import ISSUES
 from .resources import Monitor, lower_priority
 from .store import PROFILES, Store, source_files, source_fingerprint
-from .translation import (DEFAULT_JAPANESE_MODEL, Reviewer, TranslationError, TranslationResourceError,
+from .translation import (DEFAULT_JAPANESE_MODEL, TranslationError, TranslationResourceError,
                           Translator, contextual_english_glossary, strip_response_labels)
 
 
@@ -218,7 +221,7 @@ def review_flags(original, translated, glossary=None):
     explicit_f = bool(re.search(r'\bella\b', translated, re.IGNORECASE))
     if (masculine and not feminine and explicit_f and not explicit_m) or (feminine and not masculine and explicit_m and not explicit_f):
         problems.append('Posible cambio de género en un pronombre explícito.')
-    if any(term.casefold() not in translated.casefold() for term in (glossary or {}).values()):
+    if any(term and not term_present(term, translated) for term in (glossary or {}).values()):
         problems.append('Comprueba un término del glosario que no aparece en el resultado.')
     return problems
 
@@ -228,16 +231,6 @@ def model_review(original, translated, glossary, model, target):
     warnings = getattr(model, 'last_warnings', ()) if model is not None else ()
     evidence = getattr(model, 'last_name_evidence', ()) if model is not None else ()
     return list(dict.fromkeys([*checks, *warnings])), list(evidence)
-
-
-def japanese_review_flags(original, translated):
-    flags = []
-    if re.search(r'(?:開けるな|触るな|行くな|来るな|言うな|見るな|ないで(?:ね|よ)?)[。！？…]*$', original):
-        if not re.search(r'\b(?:no|nunca|jamás|evita|prohibido)\b', translated, re.I):
-            flags.append('Comprueba si el resultado conservó una prohibición del japonés.')
-    if '今すぐ' in original and not re.search(r'\b(?:ya|ahora|inmediatamente|enseguida|de inmediato)\b', translated, re.I):
-        flags.append('Comprueba si se conservó la urgencia de la instrucción.')
-    return flags
 
 
 def _with_duration(diagnostics, stage, started):
@@ -253,6 +246,7 @@ class Work:
         self.job = store.project(identifier)
         self.path = Path(self.job['source'])
         self.translator = None
+        self.editorial_engine = None
         self.translation_config = None
         self.translation_source = None
         self.monitor = Monitor()
@@ -301,7 +295,8 @@ class Work:
             ram = metrics['ram_free']
             temp = metrics['gpu_temperature'] or 0
             vram = metrics['vram_free']
-            gpu_active = self.translator is not None and self.translator.backend == 'vulkan'
+            gpu_active = any(engine is not None and engine.backend == 'vulkan'
+                             for engine in (self.translator, self.editorial_engine))
             # The launch reserve includes the model's allocation. Running protection uses
             # the same critical RAM and recovery margins as the desktop monitor.
             limits = []
@@ -405,7 +400,9 @@ class Work:
     def recognize(self, page, options, image=None):
         if page['phase'] not in ('pending', 'detecting'):
             return
+        self.close_model()
         started = time.monotonic()
+        self.store.status(self.identifier, 'running', ('running',), 'Detección y OCR local')
         self.save(page, phase='detecting')
         detection = {}
         try:
@@ -415,7 +412,9 @@ class Work:
                                              secondary_ocr=options.get('secondary_ocr', False),
                                              hybrid=hybrid, trace=detection, checkpoint=self.check if hybrid else None)
             if hybrid:
+                from .editorial_style import mark_repeated_strokes
                 regions = _separate_fractional_tail(regions, detection)
+                detection['repeated_graphics'] = mark_repeated_strokes(original,regions)
                 if self.path.suffix.lower() == '.pdf':
                     detection['pdf_spacing'] = imaging.refine_pdf_spacing(self.path, page['ref'], original.size, regions)
         except (Interrupted, SourceChanged):
@@ -436,6 +435,8 @@ class Work:
             candidate = page if number == page['number'] else self.store.page(self.identifier, number)
             self.recognize(candidate, self.check())
             for region in candidate['regions']:
+                if repeated_graphic(region) and region.get('original') not in glossary:
+                    continue
                 if region.get('original') and not weak_art_ocr(region, options, glossary):
                     nearby.append((candidate['number'], region['id'], source_with_readings(region), contextual_translation(region)))
         return nearby
@@ -451,6 +452,7 @@ class Work:
             return
         glossary = self.store.glossary(self.identifier)
         context = self.context(page, options, glossary)
+        editorial.release_ocr()
         page_language = _page_language(page['regions'], options)
         nearby_english = [text for number, _, text, _ in context if number == page['number']]
         notes = self.store.narrative_notes(self.identifier, page['number'])
@@ -475,6 +477,9 @@ class Work:
             original = region.get('original', '').strip()
             source = region.get('language') or options['source']
             if region.get('manual_translation') or region.get('skip') or not original:
+                continue
+            if region.get('editorial_preserve') and not _invariant_measurements(original, source):
+                region.pop('refresh_translation', None)
                 continue
             if excluded(region, options):
                 continue
@@ -529,6 +534,8 @@ class Work:
                        for row in self.store.search_dialogues(self.identifier, before, cues(original))
                        if (row['page'], row['region']) not in omitted]
                 neighbors = memory_snippets(original, far + past, notes) + neighbors
+            if editorial.enabled(options):
+                neighbors = region.get('scene_hints', []) + neighbors
             if options['target'] == 'es' and source in ('ja', 'unknown', 'auto') and region.get('kind') in ('sfx', 'art_text'):
                 if self.translate_sfx(region, original, source, neighbors, options):
                     self.save(page, regions=page['regions'])
@@ -551,7 +558,7 @@ class Work:
             if cast:
                 neighbors = cast + neighbors
             character_options = {'characters': characters} if characters else {}
-            matching = {term: target for term, target in glossary.items() if term.casefold() in original.casefold()}
+            matching = matching_terms(glossary, original)
             if source == 'en' and options['target'] == 'es':
                 own_terms = {term.casefold() for term in matching}
                 contextual = contextual_english_glossary(original, nearby_english)
@@ -567,6 +574,11 @@ class Work:
                     region['translation_engine'] = 'Glosario de la obra' if original in glossary else 'Glosario contextual'
                 else:
                     model = self.model(options, source, options['target'])
+                    if region.get('join_next') and editorial.enabled(options):
+                        inferences += 1
+                        if editorial.joint_translation(self, page, region, model, options, neighbors, glossary,
+                                                       character_options):
+                            continue
                     inferences += 1
                     output = model.translate(model_source, source, options['target'], neighbors, matching, **character_options)
                     if model.backend == 'marian':
@@ -579,7 +591,8 @@ class Work:
                 region.update(initial_translation=output, translation=output, translated_from=original,
                               model_draft=getattr(model, 'last_raw_translation', '') if model else '',
                               review=problems, name_evidence=evidence)
-                for key in ('refresh_translation', 'sfx_hold', 'sfx_review', 'reviewer'):
+                for key in ('refresh_translation', 'sfx_hold', 'sfx_review', 'reviewer', 'semantic_review',
+                            'continuity', 'concise_translation', 'concise_review', 'alternative','alternative_flags'):
                     region.pop(key, None)
                 context[current_index] = (*current, model_source, contextual_translation(region))
                 retry = region.pop('request_alternative', False)
@@ -599,9 +612,7 @@ class Work:
                         alternative_flags, alternative_evidence = model_review(original, alternate, matching, model, options['target'])
                         if source == 'ja' and options['target'] == 'es':
                             alternative_flags.extend(japanese_review_flags(original, alternate))
-                        if alternate and not evidence and len(alternative_flags) < len(problems):
-                            region.update(translation=alternate, review=alternative_flags, name_evidence=alternative_evidence)
-                            context[current_index] = (*current, model_source, contextual_translation(region))
+                        region['alternative_flags'] = alternative_flags
                     except TranslationError:
                         region['review'].append('La traducción alternativa no respondió.')
             except TranslationResourceError:
@@ -645,45 +656,7 @@ class Work:
         return True
 
     def review(self, page, options):
-        if page['phase'] not in ('translated', 'revising'):
-            return
-        candidates = [region for region in page['regions'] if region.get('review') and region.get('translation')
-                      and not region.get('manual_translation') and not region.get('skip') and not excluded(region, options)
-                      and not region.get('reviewer') and not region.get('name_evidence')
-                      and region.get('translation_engine', '').endswith('.gguf')]
-        if not candidates or not options.get('reviewer_enabled', False) or options['mode'] != 'quality':
-            if page['phase'] == 'revising':
-                self.save(page, phase='translated')
-            return
-        self.save(page, phase='revising')
-        config = {'threads': 2, 'reviewer_context_tokens': 1536, 'reviewer_memory_floor_mib': 4300}
-        reviewer = Reviewer(config)
-        self.close_model()
-        if not reviewer.installed or self.monitor.sample()['ram_free'] < config['reviewer_memory_floor_mib']:
-            self.save(page, phase='translated')
-            return
-        glossary = self.store.glossary(self.identifier)
-        snippets = self.context(page, options, glossary)
-        self.store.status(self.identifier, 'running', ('running',), f'{reviewer.model_path.name} · revisión experimental')
-        try:
-            with reviewer:
-                for region in candidates[:4]:
-                    self.check()
-                    before = region['translation']
-                    nearby = [text for n, region_id, text, _ in snippets if (n, region_id) != (page['number'], region['id'])][:6]
-                    result = reviewer.review(region['original'], before, region.get('alternative'),
-                                             region.get('language') or 'auto', options['target'], nearby, glossary)
-                    original = region['original']
-                    relevant = {term: target for term, target in glossary.items() if term.casefold() in original.casefold()}
-                    problems = review_flags(original, result['translation'], relevant) if options['target'] == 'es' else []
-                    if result['verified'] and len(problems) <= len(region['review']):
-                        region['translation'] = result['translation']
-                        region['review'] = problems + ['Cambio del revisor experimental. Comprueba su justificación.']
-                    region['reviewer'] = result
-                    self.save(page, regions=page['regions'])
-        except TranslationError:
-            pass
-        self.save(page, phase='translated')
+        editorial.review(self, page, options)
 
     def prepare_repair(self, backend, minimum):
         self.close_model()
@@ -709,11 +682,21 @@ class Work:
                 return
             job = self.store.project(self.identifier)
             options = job['options']
+            supervised = options['mode'] in ('quality', 'night')
+            if supervised:
+                self.close_model()
+                editorial.release_ocr()
+                if job['status'] == 'running':
+                    editorial.stage_start(self, 'Composición y reconstrucción local')
+                diagnostics['_capture_layers'] = True
             page_language = _page_language(page['regions'], options)
             layers = []
             for region in page['regions']:
                 reason = ''
-                if _retained_weak_ocr(region):
+                region.pop('preserved_reason',None)
+                if region.get('editorial_preserve') and not region.get('manual_translation'):
+                    reason = 'editorial_preserve'
+                elif _retained_weak_ocr(region):
                     reason = 'uncorroborated_ocr'
                 elif region.get('sfx_hold'):
                     reason = 'uncertain_effect'
@@ -732,7 +715,12 @@ class Work:
                     elif _same_visibility(original_text, clean):
                         reason = 'translation_identity'
                     elif clean != region['translation']:
-                        region = region | {'translation': clean}
+                        region['translation'] = clean
+                        if region.get('semantic_review',{}).get('translation') != clean:
+                            region.pop('semantic_review',None)
+                            region.setdefault('review',[]).append('La traducción se limpió después de la revisión.')
+                if reason in ('invariant_measurement','excluded_by_profile'):
+                    region['preserved_reason'] = reason
                 layers.append(region | {'skip': True, 'composition_exclusion': reason} if reason else region)
             output, warnings = imaging.render_page(
                 original, layers, target_language=options['target'], trace=diagnostics, repair_cache=self.repair_cache,
@@ -742,7 +730,30 @@ class Work:
             diagnostics = _with_duration(diagnostics, 'composition', started)
             if options['mode'] in ('balanced', 'quality', 'night'):
                 audit_started = time.monotonic()
-                audit = imaging.audit_page(original, output, layers, trace=diagnostics)
+                if supervised:
+                    from .visual_supervisor import supervise_page
+                    running = job['status'] == 'running'
+                    suggestions = []
+                    if running and editorial.enabled(options):
+                        suggestions = editorial.visual_pass(self,options,diagnostics,original,output,layers,page=page)
+                    if running:
+                        editorial.stage_start(self, 'Supervisión de página · geometría y OCR')
+                    output, warnings, audit = supervise_page(original, output, layers, warnings, diagnostics,
+                        target_language=options['target'],options=options,suggestions=suggestions,
+                        checkpoint=self.check if running else None)
+                    supervision = diagnostics.get('supervision',{})
+                    glossary = self.store.glossary(self.identifier)
+                    for item in page['regions']:
+                        if item['id'] in supervision.get('concise_applied',()) and item.get('concise_translation'):
+                            prior = item['translation']
+                            item['translation'] = item['concise_translation']
+                            item['semantic_review'] = item['concise_review'] | {
+                                'previous': prior, 'input_hash': editorial._review_key(item, glossary)}
+                        if item['id'] in supervision.get('reclassified',{}) and not item.get('manual'):
+                            item['kind'] = supervision['reclassified'][item['id']]
+                    editorial.release_ocr()
+                else:
+                    audit = imaging.audit_page(original, output, layers, trace=diagnostics)
                 diagnostics = _with_duration(diagnostics | {'audit': audit}, 'audit', audit_started)
                 warnings.extend(f"{item['region_id']}: {item['message']}" if item.get('region_id') else item['message']
                                 for item in audit)
@@ -754,7 +765,7 @@ class Work:
                     recovery_started = time.monotonic()
                     additional, attempts = recover_missing_regions(
                         original, page['regions'], audit, reading_order=options['direction'],
-                        source_language=options['source'], checkpoint=self.check,
+                        source_language=options['source'], checkpoint=self.check, budget=options.get('recovery_budget',3),
                     )
                     diagnostics = _with_duration(diagnostics | {'ocr_recovery': attempts}, 'ocr_recovery', recovery_started)
                     if additional:
@@ -766,6 +777,8 @@ class Work:
             imaging.save_png(output, location)
             diagnostics = _with_duration(diagnostics, 'publication', save_started)
         except imaging.ReconstructionDeferred as error:
+            diagnostics.pop('_capture_layers',None)
+            diagnostics.pop('_layers',None)
             self.save(page, phase='translated', diagnostics=_with_duration(diagnostics, 'composition_wait', started),
                       warnings=[str(error)])
             raise ResourcePause(str(error)) from error
@@ -775,9 +788,16 @@ class Work:
             self.save(page, phase='error', warnings=[f'Falló la edición gráfica ({type(exc).__name__}).'])
             return
         warnings = list(warnings)
+        warnings.extend(diagnostics.get('editorial_exceptions',()))
         if not page['regions']:
             warnings.append('OCR sin texto. Revisa si se omitió alguna región.')
         for region in layers:
+            if region.get('editorial_preserve') and region.get('original'):
+                continue
+            decision = region.get('semantic_review', {})
+            if decision and not decision.get('verified') and not region.get('manual_translation'):
+                issue = ISSUES.get(decision.get('category'), ISSUES['unknown'])
+                warnings.append(f"{region['id']}: Validación semántica pendiente · {issue}.")
             reason = region.get('composition_exclusion')
             if reason == 'model_scaffold':
                 warnings.append(f"{region['id']}: el modelo devolvió una etiqueta en lugar del diálogo.")
@@ -789,9 +809,10 @@ class Work:
                 warnings.append(f"{region['id']}: traducción pendiente.")
         try:
             notices = ('Tipo de texto sin confirmar.', 'Texto sobre una ilustración.', 'reconstrucción localizada comprobada')
+            warnings = list(dict.fromkeys(warnings))
             blocking = any(not warning.partition(': ')[2].startswith(notices) for warning in warnings)
             self.save(page, phase='review' if blocking else 'done', translated_image=str(location),
-                      warnings=warnings, diagnostics=diagnostics)
+                      warnings=warnings, diagnostics=diagnostics, regions=page['regions'])
         except PageChanged:
             location.unlink(missing_ok=True)
             raise
@@ -819,6 +840,8 @@ class Work:
                 try:
                     self.recognize(page, options)
                     self.check()
+                    editorial.direct(self,page,options)
+                    self.check()
                     self.translate(page, options)
                     self.check()
                     self.review(page, options)
@@ -839,6 +862,7 @@ class Work:
             status, message = 'error', f'El procesamiento se interrumpió ({type(exc).__name__}).'
         finally:
             self.close_model()
+            editorial.release_ocr()
             current = self.store.project(self.identifier)['status']
             if current == 'stopping':
                 status, message = 'stopped', ''

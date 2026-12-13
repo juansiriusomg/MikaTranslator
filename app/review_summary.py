@@ -6,6 +6,30 @@ import json
 import unicodedata
 
 
+ISSUES = {
+    'meaning': 'sentido', 'intent': 'intención', 'negation': 'negación', 'recipient': 'destinatario',
+    'speaker': 'hablante', 'reference': 'referencia', 'name': 'nombre', 'omission': 'omisión',
+    'invention': 'información añadida', 'tone': 'tono', 'register': 'registro', 'literal': 'literalidad',
+    'continuity': 'continuidad', 'ocr': 'lectura del original', 'effect': 'efecto',
+    'faithful': 'fidelidad al original', 'unknown': 'sentido incierto',
+}
+INTENTS = {
+    'statement': 'afirmación', 'question': 'pregunta', 'answer': 'respuesta', 'request': 'petición',
+    'refusal': 'rechazo', 'threat': 'amenaza', 'farewell': 'despedida', 'surprise': 'sorpresa',
+    'sarcasm': 'sarcasmo', 'narration': 'narración', 'sound': 'sonido', 'unknown': 'intención incierta',
+}
+EMOTIONS = {
+    'neutral': 'neutral', 'anger': 'enojo', 'relief': 'alivio', 'fear': 'miedo', 'sadness': 'tristeza',
+    'joy': 'alegría', 'confusion': 'confusión', 'unknown': 'emoción incierta',
+}
+
+
+def describe_turn(line):
+    intent = INTENTS.get(line.get('intent'), INTENTS['unknown'])
+    emotion = EMOTIONS.get(line.get('emotion'), EMOTIONS['unknown'])
+    return f"{line.get('speaker') or '?'} → {line.get('listener') or '?'} · {intent} · {emotion}"
+
+
 _CAUSES = (
     ("processing", "Errores de procesamiento", ("fallo la", "fuente de la obra")),
     ("resources", "Recursos y almacenamiento", ("ram libre", "ram disponible", "vram", "espacio", "memoria")),
@@ -17,6 +41,8 @@ _CAUSES = (
     ("collision", "Superposición", ("superpone", "colision")),
     ("lettering", "Tamaño y tipografía", ("fuente", "tipografia", "tamano", "no cabe", "fuera de la pagina")),
     ("repair", "Limpieza y reconstrucción", ("limpieza", "reconstru", "mascara", "fondo")),
+    ("editorial", "Escena y revisión semántica", ("validacion semantica", "director narrativo",
+     "revision bilingue", "direccion visual", "escena ·")),
     ("translation", "Traducción y coherencia",
      ("traduccion", "dialogo", "significado", "genero", "glosario", "numero", "oracion", "resultado",
       "nombre", "personaje", "negacion", "etiqueta", "caracteres del idioma original")),

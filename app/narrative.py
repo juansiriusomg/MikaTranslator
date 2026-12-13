@@ -49,6 +49,11 @@ def excerpts(regions):
 def contextual_translation(region):
     if region.get('manual_translation'):
         return region.get('translation', '')
+    review = region.get('semantic_review', {})
+    if region.get('editorial') and (not review.get('verified')
+            or review.get('translation') != region.get('translation')
+            or region.get('translated_from') != region.get('original')):
+        return ''
     engine = region.get('translation_engine') or ''
     if region.get('review') or region.get('refresh_translation') or region.get('name_evidence') or engine.startswith('OPUS-MT'):
         return ''

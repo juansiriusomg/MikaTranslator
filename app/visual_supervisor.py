@@ -21,6 +21,7 @@ from PIL import Image
 
 from . import imaging
 from .balloon_inventory import inventory, include_omissions
+from .language_checks import missing_negation
 
 
 _MESSAGES = {
@@ -43,8 +44,6 @@ _MESSAGES = {
 }
 _CJK = re.compile(r'[\u3040-\u30ff\u3400-\u9fff]')
 _SYMBOLS = '♥♡★☆❤♪♫♦♣♠✦✧'
-_NEGATION_SOURCE = re.compile(r"\b(?:do not|don't|did not|didn't|must not|cannot|can't|never)\b", re.I)
-_NEGATION_TARGET = re.compile(r'\b(?:no|nunca|jamás|ningun[ao]?|ningún|ni|tampoco|prohibid[ao]|evita|sin)\b', re.I)
 _MANUAL = ('manual', 'manual_translation', 'font_size', 'font_path', 'italic', 'bold', 'outline',
            'offset_x', 'offset_y', 'mask_margin', 'repair_complex', 'complex_repair')
 
@@ -251,10 +250,7 @@ def _semantic_checks(region, target):
             problems.append('wrong_dialogue')
     if _CJK.search(translated) and region.get('language') in ('ja', 'en'):
         problems.append('residual_name')
-    if (region.get('language') == 'en' and _NEGATION_SOURCE.search(original)
-            and not _NEGATION_TARGET.search(translated)
-            and not re.search(r"\b(?:can't wait|don't (?:worry|mention|mind)|never mind)\b", original, re.I)
-            and not review.get('verified')):
+    if region.get('language') in ('en', 'ja') and missing_negation(original, translated):
         problems.append('wrong_dialogue')
     if (region.get('kind') == 'sfx' and (region.get('editorial') or {}).get('category')
             in ('dialogue', 'narration', 'thought') and len(_letters(original)) >= 8):

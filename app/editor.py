@@ -13,6 +13,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 
 from .region_fragments import fragment_boxes, join_fragments, split_fragments
 from .sfx import SFX_STYLES
+from .editorial_style import CATEGORIES, PRIORITIES
+from .review_summary import ISSUES, describe_turn
+
+STYLE_NAMES = CATEGORIES | SFX_STYLES | {
+    'tremble': 'Temblor', 'surprise': 'Sorpresa', 'fatigue': 'Cansancio',
+    'exclamation': 'Exclamación', 'ambient': 'Ambiente', 'expressive': 'Expresivo',
+}
 
 
 class Editor(QWidget):
@@ -282,6 +289,17 @@ class Editor(QWidget):
             details.append(f"Alternativa · {region['alternative']}")
         if region.get('translation_engine'):
             details.append(f"Motor · {region['translation_engine']}")
+        if choice := region.get('editorial'):
+            kind = CATEGORIES.get(choice.get('category'), 'Sin clasificar')
+            priority = PRIORITIES.get(choice.get('priority'), 'Sin prioridad')
+            style = STYLE_NAMES.get(choice.get('style'), 'Automático')
+            details.append(f"Edición · {kind} · {priority} · {choice.get('reason', '')}\nEstilo · {style}")
+        if line := region.get('scene_line'):
+            details.append(f"Escena · {line['scene']}\nHipótesis · {describe_turn(line)}")
+        if report := region.get('semantic_review'):
+            state = 'verificada' if report['verified'] else 'pendiente'
+            issue = ISSUES.get(report.get('category'), ISSUES['unknown'])
+            details.append(f"Revisión {state} · {issue} · {report['model']} · {report['evidence']}")
         sfx = region.get('sfx_review') or {}
         if sfx.get('evidence'):
             details.append(f"Efecto · {sfx['evidence']}")
@@ -348,6 +366,11 @@ class Editor(QWidget):
                 region.pop(key, None)
             if region.get('translated_from') and not region.get('manual_translation'):
                 region['refresh_translation'] = True
+        if (original != region.get('original') or translation != region.get('translation', '')
+                or self.skip.isChecked() != bool(region.get('skip')) or self.kind.currentData() != region.get('kind')):
+            for field in ('semantic_review', 'continuity', 'join_next', 'concise_translation', 'concise_review',
+                          'editorial', 'editorial_preserve', 'scene_hints', 'scene_line', 'visual_directive'):
+                region.pop(field, None)
         if original != region.get('original'):
             if region.pop('sfx_hold', None):
                 region.pop('sfx_review', None)
@@ -402,7 +425,8 @@ class Editor(QWidget):
     @staticmethod
     def region_phase(regions):
         return 'ocr' if any(region.get('refresh_translation') or (
-            region.get('original') and not (region.get('translation') or region.get('skip') or region.get('sfx_hold'))
+            region.get('original') and not (region.get('translation') or region.get('skip') or region.get('sfx_hold')
+                                            or region.get('editorial_preserve'))
         ) for region in regions) else 'translated'
 
     def selected_fragment_rows(self):
