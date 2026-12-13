@@ -2657,7 +2657,7 @@ def _source_reservations(region, size):
     box = _clip_box(region.get("box"), *size)
     glyphs = [_clip_box(raw, *size) for raw in region.get("glyph_boxes") or ()]
     if len(glyphs) > 1 and all(glyphs) and not (region.get("manual") or region.get("manual_translation")
-                                                or region.get("skip") or region.get("editorial_preserve")):
+                                                or region.get("preserve_bounds") or region.get("editorial_preserve")):
         return [_expanded(glyph, 2, 2, size) for glyph in glyphs]
     return [box] if box else [glyph for glyph in glyphs if glyph]
 

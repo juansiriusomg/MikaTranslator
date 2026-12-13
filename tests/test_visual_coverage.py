@@ -190,6 +190,12 @@ class VisualCoverageTests(unittest.TestCase):
             for box in (top, bottom):
                 self.assertEqual(composed.crop(box).tobytes(), page.crop(box).tobytes())
 
+            for lock in ('manual', 'editorial_preserve', 'preserve_bounds'):
+                with self.subTest(lock=lock):
+                    output, warnings = render_page(page, [existing | {lock: True}, new], target_language="es")
+                    self.assertTrue(any("se superpone" in message for message in warnings))
+                    self.assertEqual(output.tobytes(), page.tobytes())
+
             existing["glyph_boxes"].append(target)
             output, warnings = render_page(page, [existing, new], target_language="es")
             self.assertTrue(any("se superpone" in message for message in warnings))

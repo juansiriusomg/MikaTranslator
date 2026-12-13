@@ -388,6 +388,10 @@ class Editor(QWidget):
             region.pop('manual_translation', None)
             if not region.get('sfx_hold'):
                 region.pop('translated_from', None)
+        if self.skip.isChecked() and (not region.get('skip') or coordinates != region['box']):
+            region['preserve_bounds'] = True
+        elif not self.skip.isChecked():
+            region.pop('preserve_bounds', None)
         if coordinates != region['box']:
             region['box'] = coordinates
         region.update(translation=translation, language=self.language.currentData(),
