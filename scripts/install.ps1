@@ -1,5 +1,9 @@
 ﻿[CmdletBinding()]
-param([switch]$Repair, [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator, [switch]$InstallComicTextDetector, [switch]$InstallLama)
+param(
+    [switch]$Repair, [switch]$Minimal, [switch]$InstallEditorial, [switch]$PlanOnly,
+    [switch]$InstallReviewer, [switch]$InstallJapaneseTranslator, [switch]$InstallVisualDirector,
+    [switch]$InstallComicTextDetector, [switch]$InstallLama
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -14,6 +18,12 @@ $uv = Join-Path $runtime 'uv\uv.exe'
 $pythonVersion = '3.12.16'
 $assets = Get-StudioModelAssets
 $llamaBuild = 'b13079'
+$profileFile = Join-Path $runtime 'installation-components.txt'
+$plan = Get-StudioInstallPlan $PSBoundParameters $models $profileFile
+if ($PlanOnly) {
+    $plan | ConvertTo-Json -Compress
+    return
+}
 
 function Test-Hash {
     param([string]$File, [string]$Expected)
@@ -91,11 +101,18 @@ function Install-Model {
         return
     }
 
-    if ($drive.AvailableFreeSpace -lt 2GB -and
-        -not (Test-Hash (Join-Path $downloads $name) $Asset.Hash)) {
-        throw "Se requieren 2 GiB libres para descargar $name."
+    $cached = Join-Path $downloads $name
+    $partial = "$cached.partial"
+    $remaining = $Asset.Bytes
+    if (Test-Path -LiteralPath $partial -PathType Leaf) {
+        $received = (Get-Item -LiteralPath $partial).Length
+        if ($received -lt $remaining) { $remaining -= $received }
     }
-    $source = Get-VerifiedDownload $name "$($Asset.BaseUrl)/$name" $Asset.Hash
+    if ($drive.AvailableFreeSpace -lt ($remaining + 128MB) -and
+        -not (Test-Hash $cached $Asset.Hash) -and -not (Test-Hash $partial $Asset.Hash)) {
+        throw ('Espacio insuficiente para {0}. Reserva al menos {1:N0} MiB libres.' -f $name, [math]::Ceiling(($remaining + 128MB) / 1MB))
+    }
+    $source = Get-VerifiedDownload $name (Get-StudioModelUrl $Asset) $Asset.Hash
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         $backup = Join-Path $downloads "$name.anterior-$(Get-Date -Format 'yyyyMMddHHmmssfff')"
         [System.IO.File]::Replace($source, $path, $backup)
@@ -105,15 +122,16 @@ function Install-Model {
 }
 
 function Install-Complement {
-    param([string]$Script, [string]$FailureNotice, [string[]]$Options = @())
+    param([string]$Script, [string]$FailureNotice, [string[]]$Options = @(), [switch]$Required)
 
     $command = @('-X', 'utf8', (Join-Path $PSScriptRoot $Script))
-    if ($Repair) {
+    if ($Repair -and -not ($Minimal -and $Script -eq 'install_inpaint.py')) {
         $command += '--repair'
     }
     & $python @command @Options
     if ($LASTEXITCODE -ne 0) {
         Write-Warning $FailureNotice
+        if ($Required) { $failures.Add($Script) }
     }
 }
 
@@ -141,9 +159,27 @@ try {
     }
 
     $drive = [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($root))
-    if (-not (Test-Path -LiteralPath (Join-Path $models $assets.translation.Name) -PathType Leaf) -and $drive.AvailableFreeSpace -lt 5GB) {
-        throw 'Se requieren 5 GiB libres para la descarga inicial y la instalacion.'
+    $failures = [System.Collections.Generic.List[string]]::new()
+    Write-Host ('Componentes previstos: ' + ($plan.Components -join ', '))
+    $missing = 0L
+    foreach ($key in $plan.Models) {
+        $asset = $assets[$key]
+        $file = Join-Path $downloads $asset.Name
+        if (-not (Test-Path -LiteralPath (Join-Path $models $asset.Name) -PathType Leaf) -and
+            -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            $remaining = $asset.Bytes
+            if (Test-Path -LiteralPath "$file.partial" -PathType Leaf) {
+                $received = (Get-Item -LiteralPath "$file.partial").Length
+                if ($received -le $remaining) { $remaining -= $received }
+            }
+            $missing += $remaining
+        }
     }
+    $reserve = if (Test-Path -LiteralPath $python -PathType Leaf) { 0L } else { 4GB }
+    if ($drive.AvailableFreeSpace -lt ($missing + $reserve)) {
+        throw ('La instalacion necesita al menos {0:N2} GiB libres. Para la base usa -Minimal.' -f (($missing + $reserve)/1GB))
+    }
+    Set-Content -LiteralPath $profileFile -Encoding ASCII -Value $plan.Components
 
     $uvFile = 'uv-x86_64-pc-windows-msvc.zip'
     Install-Archive $uvFile "https://github.com/astral-sh/uv/releases/download/0.13.13/$uvFile" `
@@ -195,32 +231,27 @@ try {
 
     & $python -c "from PySide6.QtWidgets import QApplication; import cv2, onnxruntime, PIL, psutil, pypdfium2, pynvml, rapidocr; assert 'CPUExecutionProvider' in onnxruntime.get_available_providers()"
     Assert-ExitCode $LASTEXITCODE 'Fallo la comprobacion de los modulos instalados'
-    Install-Complement 'install_ocr.py' 'El OCR adicional no se completo. RapidOCR base sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
+    Install-Complement 'install_ocr.py' 'El OCR adicional no se completo. RapidOCR base sigue disponible. Puedes volver a ejecutar REPARAR.bat.' -Required:$plan.Editorial
     Install-Complement 'install_light.py' 'No se pudo preparar la traduccion ligera. Hy-MT3 sigue disponible. Puedes volver a ejecutar REPARAR.bat.'
-    $inpaintOptions = @()
-    if ($InstallComicTextDetector) {
-        $inpaintOptions += '--comic-text-detector'
-    }
-    if ($InstallLama) {
-        $inpaintOptions += '--lama'
-    }
-    Install-Complement 'install_inpaint.py' 'No se pudo preparar la reconstruccion local. La composicion basica sigue disponible.' $inpaintOptions
+    Install-Complement 'install_inpaint.py' 'No se pudo preparar la reconstruccion local. La composicion basica sigue disponible.' -Options $plan.Inpaint -Required:($plan.Inpaint.Count -gt 0)
     $linguistics = Join-Path $runtime 'linguistics'
     & $uv pip install --python $python --target $linguistics --only-binary ':all:' --require-hashes -r (Join-Path $PSScriptRoot 'requirements-japanese.txt')
     if ($LASTEXITCODE -ne 0) {
         Write-Warning 'Sudachi no se pudo instalar. El análisis japonés integrado sigue disponible.'
+        if ($plan.Editorial) { $failures.Add('Sudachi') }
     }
-    $japaneseModel = Join-Path $models $assets.japanese.Name
-    if ($InstallJapaneseTranslator -or ($Repair -and (Test-Path -LiteralPath $japaneseModel -PathType Leaf))) {
-        Install-Model $assets.japanese
+    foreach ($key in $plan.Models) {
+        if ($key -ne 'translation') {
+            Install-Model $assets[$key]
+        }
     }
-    $reviewerPath = Join-Path $models $assets.reviewer.Name
-    if ($InstallReviewer -or ($Repair -and (Test-Path -LiteralPath $reviewerPath -PathType Leaf))) {
-        Install-Model $assets.reviewer
+    if ($failures.Count) {
+        throw ('Faltan componentes solicitados: ' + ($failures -join ', ') + '. Ejecuta REPARAR.bat.')
     }
     & (Join-Path $runtime 'llama-cpu\llama-server.exe') --version
     Assert-ExitCode $LASTEXITCODE 'Fallo la comprobacion del motor local'
-    Write-Host 'Entorno base listo. Abre INICIAR.bat para ejecutar la aplicacion.'
+    if ($plan.Editorial) { Write-Host 'Componentes de maxima calidad editorial instalados.' }
+    Write-Host 'Abre INICIAR.bat para ejecutar la aplicacion.'
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1

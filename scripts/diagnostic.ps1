@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([switch]$VerifyModel)
+param([switch]$VerifyModel, [switch]$Minimal, [switch]$InstallEditorial, [switch]$ModelsOnly)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'file_integrity.ps1')
@@ -7,10 +7,15 @@ $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root '.venv\Scripts\python.exe'
 $models = Join-Path $root 'models'
 $assets = Get-StudioModelAssets
+$selection = @{ Repair = $true; Minimal = $Minimal; InstallEditorial = $InstallEditorial }
+$plan = Get-StudioInstallPlan $selection $models (Join-Path $root '.runtime\installation-components.txt')
+$failed = $false
 $cpuEngine = Join-Path $root '.runtime\llama-cpu\llama-server.exe'
 $vulkanEngine = Join-Path $root '.runtime\llama-vulkan\llama-server.exe'
 
 Write-Host 'Manga Translation Studio - Diagnostico local'
+Write-Host ('Componentes esperados: ' + ($plan.Components -join ', '))
+if (-not $ModelsOnly) {
 Write-Host ''
 $system = Get-CimInstance Win32_OperatingSystem
 $processor = Get-CimInstance Win32_Processor | Select-Object -First 1
@@ -66,24 +71,38 @@ if (Test-Path -LiteralPath $vulkanEngine -PathType Leaf) {
     Write-Host 'Dispositivos detectados por el motor Vulkan:'
     & $vulkanEngine --list-devices
 }
+}
 
 Write-Host ''
 $ocr = Join-Path $models 'ocr'
 $ocrResources = [ordered]@{
-    'Coreano (PP-OCRv5)' = @('korean_PP-OCRv5_rec_mobile.onnx')
-    'Cirilico (PP-OCRv5)' = @('cyrillic_PP-OCRv5_rec_mobile.onnx')
-    'Diccionarios chino simplificado y tradicional' = @('STCharacters.txt', 'TSCharacters.txt')
+    'korean_PP-OCRv5_rec_mobile.onnx' = 'cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b'
+    'cyrillic_PP-OCRv5_rec_mobile.onnx' = '90f761b4bfcce0c8c561c0cb5c887b0971d3ec01c32164bdf7374a35b0982711'
+    'STCharacters.txt' = 'ed1d268e0ad028511dcf5b0089faed0a980ad332449ec11d481ceefde6879f41'
+    'TSCharacters.txt' = '6b5a0a799bea2bb22c001f635eaa3fc2904310f0c08addbff275477a80ecf09a'
 }
 foreach ($resource in $ocrResources.Keys) {
-    $missing = $ocrResources[$resource] | Where-Object {
-        -not (Test-Path -LiteralPath (Join-Path $ocr $_) -PathType Leaf)
+    $path = Join-Path $ocr $resource
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Write-Host "OCR $($resource): pendiente."
+        if ($VerifyModel -and $plan.Editorial) { $failed = $true }
+    } elseif ($VerifyModel -and (Get-Sha256 $path) -ne $ocrResources[$resource]) {
+        Write-Host "OCR $($resource): el SHA-256 difiere de la version fijada." -ForegroundColor Red
+        $failed = $true
+    } else {
+        Write-Host "OCR $($resource): instalado."
     }
-    $status = if ($missing) { 'pendiente' } else { 'instalado' }
-    Write-Host "OCR $($resource): $status"
 }
 
 Write-Host ''
-$failed = $false
+$morphology = (Test-Path -LiteralPath (Join-Path $root '.runtime\linguistics\sudachipy') -PathType Container) -and
+    (Test-Path -LiteralPath (Join-Path $root '.runtime\linguistics\sudachidict_small\resources\system.dic') -PathType Leaf)
+if ($morphology) {
+    Write-Host 'Sudachi y diccionario japones: presentes.'
+} else {
+    Write-Host 'Sudachi y diccionario japones: pendientes.'
+    if ($VerifyModel -and $plan.Editorial) { $failed = $true }
+}
 $inpaint = Join-Path $models 'inpaint\migan_pipeline_v2.onnx'
 if (Test-Path -LiteralPath $inpaint -PathType Leaf) {
     Write-Host ("Reconstruccion MI-GAN: {0:N0} bytes" -f (Get-Item -LiteralPath $inpaint).Length)
@@ -97,6 +116,7 @@ if (Test-Path -LiteralPath $inpaint -PathType Leaf) {
     }
 } else {
     Write-Host 'Reconstruccion MI-GAN: pendiente de instalar.'
+    if ($VerifyModel -and $plan.Editorial) { $failed = $true }
 }
 $ctd = Join-Path $models 'inpaint\comictextdetector.pt.onnx'
 if (Test-Path -LiteralPath $ctd -PathType Leaf) {
@@ -109,6 +129,9 @@ if (Test-Path -LiteralPath $ctd -PathType Leaf) {
             $failed = $true
         }
     }
+} elseif ('ctd' -in $plan.Components) {
+    Write-Host 'Detector de mascaras CTD: pendiente de instalar.'
+    if ($VerifyModel) { $failed = $true }
 } else {
     Write-Host 'Detector de mascaras CTD: opcional, sin instalar.'
 }
@@ -123,23 +146,36 @@ if (Test-Path -LiteralPath $lama -PathType Leaf) {
             $failed = $true
         }
     }
+} elseif ('lama' -in $plan.Components) {
+    Write-Host 'Reconstruccion LaMa: pendiente de instalar.'
+    if ($VerifyModel) { $failed = $true }
 } else {
     Write-Host 'Reconstruccion LaMa: complemento opcional.'
 }
 foreach ($type in $assets.Keys) {
     $asset = $assets[$type]
     $label = switch ($type) {
-        'reviewer' { 'Revisor opcional' }
-        'japanese' { 'Traductor japonés opcional' }
+        'reviewer' { 'Escenas y revision Qwen3.5 2B' }
+        'director' { 'Escenas, revision y vision Qwen3.5 4B' }
+        'projector' { 'Proyector visual Qwen3.5 4B' }
+        'japanese' { 'Traductor japones PLaMo' }
         default { 'Modelo predeterminado' }
     }
     $path = Join-Path $models $asset.Name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        Write-Host "$($label): pendiente de instalar."
+        if ($type -in $plan.Models) {
+            Write-Host "$($label): pendiente de instalar."
+            if ($VerifyModel) { $failed = $true }
+        } else {
+            Write-Host "$($label): opcional."
+        }
         continue
     }
     Write-Host ("{0} ({1}): {2:N0} bytes" -f $label, $asset.Name, (Get-Item -LiteralPath $path).Length)
-    if ($VerifyModel) {
+    if ((Get-Item -LiteralPath $path).Length -ne $asset.Bytes) {
+        Write-Host "$($asset.Name) tiene un tamano inesperado." -ForegroundColor Red
+        if ($VerifyModel) { $failed = $true }
+    } elseif ($VerifyModel) {
         $hash = Get-Sha256 $path
         Write-Host "SHA-256: $hash"
         if ($hash -ne $asset.Hash) {
@@ -149,5 +185,7 @@ foreach ($type in $assets.Keys) {
     }
 }
 if ($failed) {
+    $command = if ($plan.Editorial) { 'REPARAR.bat -InstallEditorial' } else { 'REPARAR.bat' }
+    Write-Host "Ejecuta $command para recuperar los componentes pendientes." -ForegroundColor Red
     exit 1
 }
