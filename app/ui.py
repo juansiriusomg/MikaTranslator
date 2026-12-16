@@ -426,6 +426,7 @@ class Studio(QMainWindow):
                  f"PLaMo 3 Translate 2B · {'presente' if (ROOT / 'models' / 'plamo-3-translate-2b-Q4_K_M.gguf').is_file() else 'pendiente'}",
                  f"Qwen3.5 2B · {'presente' if (ROOT / 'models' / 'Qwen3.5-2B-Q4_K_M.gguf').is_file() else 'pendiente'}",
                  f"Qwen3.5 4B · {'presente' if (ROOT / 'models' / 'Qwen3.5-4B-Q4_K_M.gguf').is_file() else 'pendiente'}",
+                 f"Proyector 2B · {'presente' if (ROOT / 'models' / 'Qwen3.5-2B-mmproj-F16.gguf').is_file() else 'pendiente'}",
                  f"Proyector 4B · {'presente' if (ROOT / 'models' / 'Qwen3.5-4B-mmproj-F16.gguf').is_file() else 'pendiente'}",
                  'Ejecuta DIAGNOSTICO.bat -VerifyModel para verificar los archivos instalados.']
         dialog = QDialog(self)

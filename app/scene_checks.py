@@ -139,12 +139,13 @@ def explicit_reading(row, rows):
             return
         start, role = motion['start'], 'object'
     return {'original':source, 'topic_quote':topic['evidence'], 'role':role, 'name':person,
+            'question':question.get('original_with_readings') or question['original'],
             'expanded':source[:start]+person+particle+source[start:]}
 
 
 def translate_reading(model, row, reading, glossary):
     """This hypothesis is usable only as an A/B option against the unchanged Japanese source."""
-    draft = model.translate(reading['expanded'],'ja','es',[],glossary)
+    draft = model.translate(reading['expanded'],'ja','es',[reading['question']],glossary)
     if (not model.last_warnings and term_present(reading['name'],draft) and not disputed_person(row,draft)):
         row['reference_option'] = reading | {'spanish':draft, 'model':model.model_path.name}
 

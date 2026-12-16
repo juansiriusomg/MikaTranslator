@@ -374,6 +374,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(attempted['translation'],draft)
         self.assertEqual(attempted['reference_option']['spanish'],alternative)
         self.assertEqual(self.translator.translate.call_args.args[0], 'Rinは' + source)
+        self.assertEqual(self.translator.translate.call_args.args[3], [question['original']])
         self.assertEqual(self.page()['diagnostics']['translation_inferences'],2)
         self.answers.proposals[source] = alternative
         self.answers.votes[source] = 'neither'
@@ -392,6 +393,12 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['translation'],alternative)
         self.assertTrue(result['verified'])
         self.assertEqual(result['evidence'],source)
+        self.assertNotEqual(result['comparison']['better'],result['reverse_comparison']['better'])
+        self.answers.votes[source] = result['comparison']['better']
+        biased = review_batch(self.answers,[question,attempted],{},review_flags)['a']
+        self.assertEqual(biased['reason'],'order_disagreement')
+        self.assertFalse(biased['verified'])
+        self.assertEqual(biased['translation'],draft)
 
     def test_subject_expansion_requires_a_matching_name_and_an_omitted_argument(self):
         from app.scene_checks import explicit_reading

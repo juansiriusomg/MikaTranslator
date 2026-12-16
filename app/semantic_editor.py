@@ -35,13 +35,15 @@ VERIFY = (
 )
 BALLOT = record(quote=TEXT, better=enum('A', 'B', 'tie', 'neither'))
 REFERENT_VOTE = (
-    'You are checking a Japanese conversation and two Spanish scripts in reading order. '
-    'Identify who the speakers asked about and whether that person is present. Who is doing each action? '
-    'Which script answers the actual question and maintains the same people and events? '
-    'A person being discussed is not necessarily the listener. Japanese can omit an argument '
-    'already introduced by the previous question. Reject unsupported changes of person, invented '
-    'details and wrong tense. For each requested turn, copy its Japanese source as quote and '
-    'select the more faithful Spanish line. Use tie for equally good options, neither if both are wrong.')
+    'Evaluate Spanish dialogue against the Japanese conversation. First follow the topic of the '
+    'location question through its answer and any follow-up. Use the Japanese to test the suggested '
+    'topic. It may be wrong. Distinguish the two interlocutors from a person they are looking for. '
+    'Unless there is evidence of a topic switch, an omitted subject in the answer is normally the '
+    'person asked about, and a subsequent invitation to go find someone normally concerns that person. '
+    'Check whether Spanish te, second-person verbs or first-person subjects have support in Japanese. '
+    'Reject invented addressees, actions and changes of tense. For each check_turn, copy its original '
+    'Japanese as quote and choose the script preserving the roles and meaning. Use tie if equally '
+    'faithful, neither if both are wrong.')
 
 
 def conversation_vote(model, data, comparisons, nearby):
@@ -49,9 +51,15 @@ def conversation_vote(model, data, comparisons, nearby):
     script = {version:{key:comparisons.get(key,{}).get(version, item['draft'])
                        for key,item in data.items()} for version in ('A','B')}
     source = {key:item['source'] for key,item in data.items()}
+    topics = {key:{k:topic[k] for k in ('name','evidence') if k in topic}
+              for key,item in data.items() if key in comparisons
+              and (topic := item.get('tentative_context',{}).get('topic'))}
     return model.ask('compare', REFERENT_VOTE,
-                     {'Japanese':source,**script,'check_turns':list(comparisons),'nearby':nearby[:2]},
+                     {'Japanese':source,'tentative_topics':topics,**script,
+                      'check_turns':list(comparisons),'nearby':nearby[:2]},
                      record(**{i:BALLOT for i in comparisons}),limit=110*len(comparisons)+80)
+
+
 CJK = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]')
 META = re.compile(r'(<\|.*?\|>|\x60{3}|\[/?(?:Source|Context|Translation|Texto|Original|INST)|'
                   r'^(?:traducción|translation|as an ai|significado|explicación|nota)\s*:)', re.I)
@@ -243,8 +251,16 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
         if any('possible_referent' in pair for pair in comparisons.values()):
             policy += (' Check the earlier location question. Prefer the option consistent with its topic. '
                        'Reject a switch to addressing the listener unless supported by the Japanese.')
-        if any(references.get(key,{}).get('expanded') for key in comparisons):
+        chains = {key for key in comparisons if references.get(key,{}).get('expanded')}
+        confirmation = {}
+        if chains:
             vote = conversation_vote(model, data, comparisons, nearby)
+            # Changing the referent of an omitted argument is especially risky. A
+            # position preference must not become a new fact about the characters.
+            if any(vote[k]['better'] == candidates[k][1] and grounded(vote[k]['quote'], data[k]['source'])
+                   for k in chains):
+                swapped = {k:{'A':v['B'], 'B':v['A']} for k,v in comparisons.items()}
+                confirmation = conversation_vote(model, data, swapped, nearby)
         else:
             vote = model.ask('compare', policy,
                              {'options':comparisons, 'context':[item['source'] for item in data.values()] + nearby[:2]},
@@ -253,6 +269,14 @@ def _review_units(model, regions, glossary, checks, *, context=(), concise=False
             report, choice = reports[index[key]['id']], vote[key]
             report['comparison'] = choice
             report['candidate'] = proposal
+            if key in chains and confirmation:
+                reverse = confirmation[key]
+                report['reverse_comparison'] = reverse
+                if (choice['better'] == target and
+                        (reverse['better'] != ('B' if target=='A' else 'A')
+                         or not grounded(reverse['quote'], data[key]['source']))):
+                    report.update(decision='uncertain', reason='order_disagreement')
+                    continue
             if (choice['better'] == target and grounded(choice['quote'], data[key]['source'])
                     and (concise or not sound or report['category'] != 'faithful'
                          or localized_difference(data[key]['draft'],proposal)
