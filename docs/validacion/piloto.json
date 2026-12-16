@@ -1,0 +1,247 @@
+{
+  "2B-plan": {
+    "inferences": {
+      "event": "Miyazaki asks about tomorrow's plan.",
+      "relationship": "Miyazaki and the listener are friends.",
+      "reference": "Miyazaki's character."
+    },
+    "originals": [
+      "美咲さん、明日は…",
+      "…絶対にあの箱を開けないで。",
+      "どうして？",
+      "鍵をなくしたから。"
+    ],
+    "calls": [
+      {
+        "task": "scene",
+        "model": "Qwen3.5-2B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 205,
+        "output_tokens": 266,
+        "seconds": 9.093
+      }
+    ]
+  },
+  "4B-plan": {
+    "inferences": {
+      "event": "Amasaku pide no abrir una caja.",
+      "relationship": "Amasaku y el hablante son cercanos.",
+      "reference": "La caja tiene una llave perdida."
+    },
+    "originals": [
+      "美咲さん、明日は…",
+      "…絶対にあの箱を開けないで。",
+      "どうして？",
+      "鍵をなくしたから。"
+    ],
+    "calls": [
+      {
+        "task": "scene",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 205,
+        "output_tokens": 263,
+        "seconds": 49.812
+      }
+    ]
+  },
+  "2B-v2": {
+    "translations": [
+      "Devuélvesela a ella.",
+      "Tan puntual como siempre.",
+      "¡No vuelvas nunca!",
+      "¿Dónde pusiste el teléfono?",
+      "¡Lárgate!"
+    ],
+    "calls": [
+      {
+        "task": "review",
+        "model": "Qwen3.5-2B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 333,
+        "output_tokens": 263,
+        "seconds": 8.078
+      },
+      {
+        "task": "compare",
+        "model": "Qwen3.5-2B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 223,
+        "output_tokens": 62,
+        "seconds": 2.859
+      }
+    ]
+  },
+  "4B-v2": {
+    "translations": [
+      "Vuelve a dársela a ella.",
+      "A la hora exacta, como siempre.",
+      "¡No vuelvas nunca más!",
+      "¿Dónde pusiste la llave?",
+      "¡Lárgate!"
+    ],
+    "calls": [
+      {
+        "task": "review",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 333,
+        "output_tokens": 270,
+        "seconds": 42.609
+      },
+      {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 315,
+        "output_tokens": 85,
+        "seconds": 22.062
+      }
+    ]
+  },
+  "2b-previo": {
+    "model": "Qwen3.5-2B-Q4_K_M.gguf",
+    "backend": "cpu",
+    "legacy": true,
+    "vision": false,
+    "examples": [
+      {
+        "output": {
+          "decision": "keep",
+          "translation": "Devuélvesela a él.",
+          "justification": "Se conservó la traducción inicial con la evidencia disponible.",
+          "evidence": "",
+          "evidence_from": "none",
+          "verified": false
+        },
+        "label": "recipient",
+        "pass": false
+      },
+      {
+        "output": {
+          "decision": "keep",
+          "translation": "Tan puntual como siempre.",
+          "justification": "Se conservó la traducción inicial con la evidencia disponible.",
+          "evidence": "",
+          "evidence_from": "none",
+          "verified": false
+        },
+        "label": "keep",
+        "pass": true
+      },
+      {
+        "output": {
+          "decision": "keep",
+          "translation": "¡Vuelve cuando quieras!",
+          "justification": "Se conservó la traducción inicial con la evidencia disponible.",
+          "evidence": "",
+          "evidence_from": "none",
+          "verified": false
+        },
+        "label": "negation",
+        "pass": false
+      },
+      {
+        "output": {
+          "decision": "keep",
+          "translation": "¿Dónde pusiste el teléfono?",
+          "justification": "Se conservó la traducción inicial con la evidencia disponible.",
+          "evidence": "",
+          "evidence_from": "none",
+          "verified": false
+        },
+        "label": "object",
+        "pass": false
+      },
+      {
+        "output": {
+          "decision": "keep",
+          "translation": "¡Lárgate!",
+          "justification": "Se conservó la traducción inicial con la evidencia disponible.",
+          "evidence": "",
+          "evidence_from": "none",
+          "verified": false
+        },
+        "label": "keep",
+        "pass": true
+      }
+    ],
+    "seconds": 76.89,
+    "load_s": 3.2,
+    "calls": [],
+    "rss_peak_mib": 2016,
+    "ram_min_mib": 5969,
+    "vram_free_mib": [
+      3224,
+      3156,
+      3221
+    ]
+  },
+  "4b-vision": {
+    "model": "Qwen3.5-4B-Q4_K_M.gguf",
+    "backend": "vulkan",
+    "legacy": false,
+    "vision": true,
+    "examples": [
+      {
+        "swap": false,
+        "output": {
+          "number": "1",
+          "greeting": "Hi!"
+        },
+        "pass": true
+      },
+      {
+        "swap": true,
+        "output": {
+          "number": "2",
+          "greeting": "Bye!"
+        },
+        "pass": true
+      }
+    ],
+    "seconds": 40.58,
+    "load_s": 5.95,
+    "calls": [
+      {
+        "task": "vision",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": true,
+        "valid": true,
+        "input_tokens": 221,
+        "output_tokens": 15,
+        "seconds": 18.047
+      },
+      {
+        "task": "vision",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": true,
+        "valid": true,
+        "input_tokens": 221,
+        "output_tokens": 16,
+        "seconds": 16.094
+      }
+    ],
+    "rss_peak_mib": 4223,
+    "ram_min_mib": 4895,
+    "vram_free_mib": [
+      3185,
+      1756,
+      3224
+    ]
+  }
+}

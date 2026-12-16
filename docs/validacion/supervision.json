@@ -1,0 +1,310 @@
+{
+  "injected": 15,
+  "classified": 15,
+  "missed": [],
+  "correct_action": 15,
+  "improved": 13,
+  "controls": 5,
+  "false_positives": [],
+  "seconds": 4.75,
+  "results": [
+    {
+      "case": "untranslated",
+      "signals": [
+        "untranslated"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "improved": true
+    },
+    {
+      "case": "wrong_dialogue",
+      "signals": [
+        "wrong_dialogue"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [
+        "wrong_dialogue"
+      ],
+      "methods": [],
+      "improved": false
+    },
+    {
+      "case": "truncated",
+      "signals": [
+        "truncated"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "improved": true
+    },
+    {
+      "case": "small_text",
+      "signals": [
+        "small_text"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "improved": true
+    },
+    {
+      "case": "collision",
+      "signals": [
+        "collision",
+        "overflow"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "joint_reflow"
+      ],
+      "improved": true
+    },
+    {
+      "case": "residual_name",
+      "signals": [
+        "residual_name"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [
+        "residual_name"
+      ],
+      "methods": [],
+      "improved": false
+    },
+    {
+      "case": "missing_symbol",
+      "signals": [
+        "missing_symbol"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "protect_symbol"
+      ],
+      "improved": true
+    },
+    {
+      "case": "bad_repair",
+      "signals": [
+        "bad_repair"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "wider_ink"
+      ],
+      "improved": true
+    },
+    {
+      "case": "overflow",
+      "signals": [
+        "overflow"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "improved": true
+    },
+    {
+      "case": "illegible",
+      "signals": [
+        "illegible"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "contrast"
+      ],
+      "improved": true
+    },
+    {
+      "case": "outside",
+      "signals": [
+        "outside"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "restore_original"
+      ],
+      "improved": true
+    },
+    {
+      "case": "wrong_category",
+      "signals": [
+        "wrong_category"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "verified_category"
+      ],
+      "improved": true
+    },
+    {
+      "case": "source_ink",
+      "signals": [
+        "bad_repair",
+        "source_ink"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "wider_ink"
+      ],
+      "improved": true
+    },
+    {
+      "case": "imbalance",
+      "signals": [
+        "imbalance"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "improved": true
+    },
+    {
+      "case": "font",
+      "signals": [
+        "font"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "improved": true
+    },
+    {
+      "case": "white",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "improved": false
+    },
+    {
+      "case": "dark",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "improved": false
+    },
+    {
+      "case": "preserved",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "improved": false
+    },
+    {
+      "case": "empty",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "improved": false
+    },
+    {
+      "case": "dots",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "improved": false
+    }
+  ],
+  "local_cpu_ocr": [
+    {
+      "case": "white",
+      "recovered": true,
+      "attempts": [
+        {
+          "code": "unread_balloon",
+          "box": [
+            36,
+            114,
+            395,
+            314
+          ],
+          "status": "accepted",
+          "reason": "corroborated",
+          "region_id": "recovered-0001",
+          "confidence": 0.9935
+        }
+      ],
+      "post_ocr": {
+        "region_id": "r0",
+        "status": "match",
+        "confidence": 1.0,
+        "similarity": 1.0
+      },
+      "confirmed": true
+    },
+    {
+      "case": "dark",
+      "recovered": true,
+      "attempts": [
+        {
+          "code": "unread_balloon",
+          "box": [
+            32,
+            110,
+            399,
+            318
+          ],
+          "status": "accepted",
+          "reason": "corroborated",
+          "polarity": "dark",
+          "region_id": "recovered-0001",
+          "confidence": 0.9999
+        }
+      ],
+      "post_ocr": {
+        "region_id": "r0",
+        "status": "match",
+        "confidence": 1.0,
+        "similarity": 1.0
+      },
+      "confirmed": true
+    }
+  ],
+  "seconds_including_ocr": 7.453
+}

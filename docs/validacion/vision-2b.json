@@ -1,0 +1,55 @@
+{
+  "model": "Qwen3.5-2B-Q4_K_M.gguf",
+  "backend": "vulkan",
+  "legacy": false,
+  "vision": true,
+  "examples": [
+    {
+      "swap": false,
+      "output": {
+        "number": "1",
+        "greeting": "Hi!"
+      },
+      "pass": true
+    },
+    {
+      "swap": true,
+      "output": {
+        "number": "2",
+        "greeting": "Bye!"
+      },
+      "pass": true
+    }
+  ],
+  "seconds": 28.53,
+  "load_s": 6.91,
+  "calls": [
+    {
+      "task": "vision",
+      "model": "Qwen3.5-2B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "image": true,
+      "valid": true,
+      "input_tokens": 221,
+      "output_tokens": 15,
+      "seconds": 9.859
+    },
+    {
+      "task": "vision",
+      "model": "Qwen3.5-2B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "image": true,
+      "valid": true,
+      "input_tokens": 221,
+      "output_tokens": 16,
+      "seconds": 11.203
+    }
+  ],
+  "rss_peak_mib": 2577,
+  "ram_min_mib": 3585,
+  "vram_free_mib": [
+    2791,
+    1360,
+    2539
+  ]
+}

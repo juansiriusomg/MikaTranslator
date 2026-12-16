@@ -1,30 +1,58 @@
 # Guía de uso de Mika Translator
 
-## Abrir la copia de producción
+## Abrir la versión editorial
 
-Haz doble clic en `INICIAR.bat` dentro de la carpeta de `mika-production`. Ese lanzador usa su propio entorno y biblioteca. La biblioteca empieza vacía y se llena al importar obras. El respaldo previo a producción permite recuperar el punto anterior en una copia aparte. [Instalación](INSTALACION.md) · [Versiones y recuperación](VERSIONES.md)
+Haz doble clic en `INICIAR.bat` dentro de la carpeta de `mika-editorial-final`. Cada copia utiliza de forma predeterminada el entorno y la biblioteca de su propia carpeta. Una biblioteca vacía al abrir esta versión por primera vez es normal. Los proyectos anteriores siguen en su carpeta de origen.
+
+[Instalación](INSTALACION.md) · [Versiones y recuperación](VERSIONES.md) · [Modelos y resultados de las pruebas](EDITORIAL.md)
 
 ## Importar y traducir una obra
 
 1. Abre la aplicación desde su lanzador.
 2. Pulsa **Importar** para seleccionar uno o varios archivos, **Carpeta** para seleccionar una carpeta de imágenes o arrastra los archivos a la ventana. Puedes importar PDF, CBZ, ZIP, PNG, JPG, JPEG, WEBP, TIFF, TIF y BMP.
 3. Si eliges una sola obra de varias páginas con el selector, puedes indicar un rango o combinar páginas y rangos. Una selección como `1-4, 8, 11-13` conserva el orden de la obra. Mika numera las páginas de la selección desde uno. La importación por lotes y el arrastre incorporan todas las páginas.
-4. Selecciona la obra en **Biblioteca y cola**. En **Ajustes**, elige el idioma de origen y la dirección de lectura y pulsa **Aplicar ajustes**. Para un manga en japonés suele corresponder **Derecha a izquierda**. Si una página mezcla idiomas, prueba **Automático por región** y comprueba el resultado en el editor. El destino predeterminado es **Español latinoamericano**.
-5. Deja seleccionado **Máxima calidad automática** para que Mika elija cómo procesar cada región y pulsa **Iniciar**. Puedes abrir las páginas a medida que se guardan, comparar con el original y exportar las que ya están disponibles.
+4. Selecciona la obra en **Biblioteca y cola**. Los ajustes iniciales son **Automático por región**, lectura de derecha a izquierda y destino **Español latinoamericano**. Si tu obra se lee de izquierda a derecha, cambia **Ajustes → Lectura** y pulsa **Aplicar ajustes** antes del primer reconocimiento.
+5. Deja seleccionado **Máxima calidad editorial automática** y pulsa **Iniciar**. Puedes abrir las páginas a medida que se guardan, compararlas con el original y exportar las que ya están disponibles.
 
 La obra se lee desde la ubicación que seleccionaste. Conserva allí el archivo o la carpeta mientras trabajas. Si el contenido del original cambia, Mika detiene el trabajo para proteger los avances vinculados a esa versión. Si importas otra vez el mismo contenido con las mismas páginas, Mika selecciona la entrada existente.
 
+### Qué hace cada modelo
+
+En el perfil predeterminado, con los componentes instalados y memoria suficiente, Mika reparte el trabajo entre varios modelos locales. Durante el procesamiento, el encabezado indica la fase y, cuando corresponde, el modelo cargado.
+
+| Fase | Qué puedes esperar |
+| --- | --- |
+| Análisis narrativo | Qwen3.5 2B interpreta grupos de diálogos y busca indicios sobre la intención, los interlocutores y las frases interrumpidas. Puede dejar una identidad sin determinar. |
+| Traducción | PLaMo 3 Translate 2B propone el español para japonés. Hy‑MT3 1.8B es el traductor general, incluido el inglés. El traductor puede interpretar dos globos como una sola oración y repartirla entre los recuadros originales. |
+| Revisión bilingüe | Mika prefiere Qwen3.5 4B para contrastar las traducciones automáticas con el original. Si hay poco margen puede usar 2B. Examina también diálogos sin alertas previas. Una corrección propuesta puede rechazarse tras la comparación. |
+| Composición y supervisión | Mika ajusta la letra al espacio libre y mide las posibles colisiones y omisiones. En casos difíciles puede consultar a Qwen3.5 4B o 2B con el componente de visión correspondiente. El programa comprueba la imagen antes de aceptar una reparación. |
+
+Cada modelo trabaja por turnos. Si hay dudas sobre el sentido, el nombre de una persona o una zona del dibujo, Mika puede conservar el texto anterior o la imagen de esa región y registrar una excepción. Las hipótesis del análisis de escena pueden ser incorrectas, sobre todo si un personaje habla sobre alguien ausente.
+
 ### Leer el progreso
 
-**Procesadas** cuenta las páginas guardadas. **Validadas** cuenta las que superaron las comprobaciones de Mika o cuya revisión confirmaste. **Pendientes** indica las que aún debe procesar. El encabezado también distingue las páginas en revisión y las que terminaron con error. Muestra la fase, el motor activo cuando está disponible y el tiempo de trabajo. La estimación restante aparece tras al menos tres mediciones de páginas y usa la mediana de las ocho más recientes.
+El **porcentaje** mide las páginas procesadas. La calidad se consulta con los recuentos de validación y excepciones. Por ejemplo, una obra al 100 % con dos páginas en revisión tiene todas sus páginas guardadas y dos con avisos pendientes.
 
-Los recuentos de regiones reflejan etapas distintas. Una región **detectada** procede del OCR. **Traducidas** cuenta las que tienen una traducción activa y excluye las copias automáticas del original, por ejemplo, las cifras conservadas en una tabla. **Compuestas** cuenta las regiones que aparecen en páginas guardadas. **Recuperadas** es la parte de las compuestas que necesitó un OCR complementario, otra máscara o una recolocación. Evita sumar ambas cifras. Algunas regiones quedan en revisión cuando su significado, lectura o edición gráfica siguen siendo inciertos.
+| Indicador de páginas | Interpretación |
+| --- | --- |
+| **Con OCR** | Pasaron por reconocimiento. Puede faltar texto en alguna de ellas. |
+| **Con traducción** | La etapa de traducción ya dejó al menos una traducción activa en la página. Puede ser preliminar. |
+| **En composición** | El trabajador prepara la imagen y comprueba el resultado antes de guardarlo. |
+| **Supervisadas** | Tienen un informe de supervisión visual. Puede haber excepciones aunque el análisis se haya ejecutado. |
+| **Procesadas** | Tienen un resultado guardado, incluidas las que requieren revisión. |
+| **Validadas** | Superaron los controles aplicados o confirmaste tú su revisión. Puede quedar algún error de interpretación. |
+| **Con excepciones** | Tienen avisos pendientes de revisión o un error de procesamiento. **Resumen de revisión** agrupa las causas. |
+| **Pendientes** | Quedan por procesar. Los errores se indican aparte. |
+
+Las etapas se solapan. Por ejemplo, una página validada puede figurar a la vez entre las procesadas y las supervisadas. La estimación de tiempo restante aparece tras al menos tres mediciones de páginas y usa la mediana de hasta ocho páginas recientes.
+
+Los contadores de **regiones** ayudan a localizar en qué paso quedó una diferencia. Las **detectadas** proceden del reconocimiento. Las **traducidas** tienen texto de destino activo, que aún puede estar pendiente de colocar. Las **compuestas** aparecen en la imagen guardada. Las **recuperadas** forman parte de las compuestas y necesitaron otra lectura, máscara o colocación. Las **conservadas** incluyen símbolos, medidas y otras zonas que se mantienen por el perfil elegido o por una decisión tuya. No sumes todos estos contadores para calcular porcentajes.
 
 ## Cola y pausa
 
 Puedes mantener varias obras en la biblioteca. El menú de clic derecho de una obra permite **Poner en cola**, **Dar prioridad**, **Enviar al final** o **Quitar de la cola**. **Iniciar** pone la obra seleccionada en cola y activa el procesamiento. Mientras la cola está activa, Mika termina una obra y continúa con la siguiente según su prioridad. Las obras en espera, sus prioridades y el bloqueo de la cola se guardan al cerrar. Quitar un trabajo pendiente devuelve la obra al estado **Lista** y conserva lo guardado.
 
-En ese menú, **Traducir desde cero…** archiva la versión actual y crea un trabajo nuevo para las mismas páginas. Mika vuelve a ejecutar el OCR y la traducción. Las fichas de personajes y los ajustes de la obra pasan al nuevo trabajo. El OCR, las traducciones, el glosario y las correcciones anteriores quedan en la versión archivada.
+Para empezar de nuevo con una obra que se está procesando, pulsa **Detener** en esa obra y espera a que se liberen sus recursos. En el menú de clic derecho, **Traducir desde cero…** archiva la versión actual y crea un trabajo nuevo para las mismas páginas. Mika vuelve a ejecutar el OCR y la traducción. Las fichas de personajes y los ajustes de la obra pasan al nuevo trabajo. El OCR, las traducciones, el glosario y las correcciones anteriores quedan en la versión archivada.
 
 **Quitar de la biblioteca…** retira solo esa obra de la vista y de la cola. **Vaciar biblioteca…** retira todas. Ambos comandos archivan las obras y piden confirmación. Desde **Obras archivadas…** puedes recuperar una obra o eliminar definitivamente esa copia interna. Los originales y las exportaciones están fuera del alcance de estos comandos.
 
@@ -73,30 +101,36 @@ Activa **Seguir progreso** para que el visor seleccione la página en traducció
 
 ## Edición automática y revisión
 
-**Máxima calidad automática** comienza con máscaras y limpieza local, según la tinta y el fondo. En una región reconocida con evidencia suficiente puede probar una máscara más precisa, recurrir a Comic Text Detector si está disponible y pasar a reconstrucción por recorte con MI-GAN o LaMa ONNX cuando están instalados. Si el presupuesto de memoria no alcanza, Mika guarda el punto de control y deja la tarea pendiente por recursos. Si falta evidencia para una edición segura, conserva la zona original y registra el motivo en la auditoría.
+En **Ajustes → Edición** puedes elegir cuánto texto adaptar. **Edición natural** es la opción inicial. Intenta traducir la información narrativa y puede conservar créditos, decoración y ciertas repeticiones ambientales sobre un dibujo complejo. **Traducción exhaustiva** intenta también esos textos secundarios. Ambos perfiles protegen firmas, símbolos e indicaciones explícitas de conservación. Al cambiar de perfil y aplicar los ajustes, algunas regiones secundarias pueden quedar pendientes de actualizar. Las traducciones manuales mantienen prioridad.
 
-En globos estrechos, el tamaño automático puede separar palabras en sílabas para ganar espacio y mantener una letra legible.
+Para encajar las letras, Mika examina el interior del globo, prueba la división silábica y compara posiciones y tamaños. Puede recolocar un símbolo asociado al diálogo cuando encuentra espacio seguro. Si la frase sigue sin caber, puede evaluar una versión más breve y conservarla solo si supera las comprobaciones lingüísticas y visuales. Consulta los [ejemplos de rotulación](COMPOSICION_EDITORIAL.md).
+
+En fondos difíciles, el programa puede usar Comic Text Detector para precisar la máscara y MI‑GAN o LaMa para reconstruir un recorte. Si una recuperación no supera las comprobaciones, puede conservar el dibujo y señalar el problema. Algunas tareas de reconstrucción quedan pendientes por memoria. La [guía de supervisión visual](SUPERVISION_VISUAL.md) describe qué comprueba el programa y cuándo vuelve a intentarlo.
 
 El editor sirve para resolver excepciones. Para solicitar una reconstrucción concreta, marca **Reconstruir fondo complejo (MI-GAN)** en la región y guarda. La vista **Preliminar** permite consultar el borrador con edición básica mientras Mika completa el flujo.
 
-**Ver advertencias** muestra todos los avisos de la página y el número de región cuando corresponde. **Requiere revisión** indica que hay que comprobar una posible omisión, traducción dudosa o problema de composición. Los avisos de clasificación pueden aparecer también en páginas completadas. Tras revisar la imagen, usa **Confirmar revisión** para incluir esa página en la exportación habitual. Las advertencias se conservan como referencia y una edición posterior requiere confirmar la versión nueva.
+**Ver advertencias** muestra todos los avisos de la página y el número de región cuando corresponde. **Requiere revisión** indica que queda al menos una excepción, por ejemplo una posible omisión, una duda semántica, una comprobación que no pudo ejecutarse o un problema de composición. El procesamiento puede continuar con otras páginas. Los avisos de clasificación pueden aparecer también en páginas completadas. Tras revisar la imagen, usa **Confirmar revisión** para incluir esa página en la exportación habitual. Las advertencias se conservan como referencia y una edición posterior requiere confirmar la versión nueva.
 
 Para localizar lo pendiente en toda la obra, abre **Resumen de revisión** junto a los controles de procesamiento o desde el menú de la biblioteca. Despliega una causa, selecciona una página y consulta los avisos completos en el panel inferior. El doble clic o **Ir a la página** abren esa página en el visor y desactivan **Seguir progreso**. El total de páginas cuenta una sola vez cada página, aunque tenga incidencias de varias clases.
 
 Mika conserva el dibujo cuando la propuesta coincide con el original, cuando detecta una serie numérica o cuando una lectura débil parece una marca aislada. Las interpretaciones dudosas se pueden corregir en el editor. Un rótulo conservado puede seguir visible en la imagen aunque haya un borrador en el campo de traducción. La vista **Comparar** muestra el resultado que se exporta.
 
-**Recomponer página** aplica el ajuste actual al interior del globo y la fuente de diálogo Comic Neue, conservando el OCR y la traducción guardados. **Retraducir página** vuelve a pasar los diálogos automáticos por el motor seleccionado y mantiene las correcciones manuales. Si la obra está pausada, **Reanudar** retoma el trabajo pendiente.
+**Recomponer página** vuelve a generar la imagen desde el OCR, las traducciones y los ajustes guardados. **Retraducir página** vuelve a pasar las regiones automáticas por el motor seleccionado y mantiene las correcciones manuales. Si la obra está pausada y queda trabajo, pulsa **Reanudar**.
 
-Mika usa Comic Neue Bold para diálogos y narración compatibles, incluida la prosa de varios renglones que aparece en globos abiertos sin estilo detectado. Puedes seleccionar otra fuente por región. En papel blanco, la limpieza automática puede retirar una banda gris de resaltado junto con el texto para que el énfasis no quede debajo de otras palabras al cambiar los saltos de línea. Si necesitas conservar ese detalle, usa **Conservar la región original**.
+La rotulación automática puede usar Comic Neue para diálogos y pensamientos, Noto Sans para narración, Kalam para susurros o manuscritos y Bangers para títulos, gritos e impactos. Puedes seleccionar otra fuente por región. En papel blanco, la limpieza automática puede retirar una banda gris junto al texto para que el resaltado anterior no quede debajo de palabras distintas. Usa **Conservar la región original** si el resaltado debe quedar intacto. [Estilos y símbolos](ESTILO_EDITORIAL.md)
+
+### Identidad de personajes
 
 En **Ajustes → Personajes…** puedes vincular varias grafías japonesas con el mismo nombre. El género y el tratamiento son campos independientes. Si se confirma el género pero se deja el tratamiento vacío, Mika usa el nombre sin título. Las fichas pertenecen a la obra seleccionada. Se conservan al reiniciar esa obra y al importar la misma fuente y el mismo rango desde el archivo.
 
-En **Formas de salida** puedes conservar las formas usadas en cada diálogo. Por ejemplo, una identidad con grafías `光, 黒田` puede tener las reglas `光=Hikaru, 黒田=Kuroda`. El campo **Lecturas** admite pares como `光=ひかる`. **Ver apariciones** muestra la página y la evidencia disponible. En una región puedes confirmar **Habla** o **Destinatario** para que el traductor use esa referencia. Al corregir una ficha, Mika vuelve a poner en espera las regiones automáticas que pueden referirse al personaje. Tus traducciones manuales conservan prioridad.
+En **Formas de salida** puedes conservar las formas usadas en cada diálogo. Si la obra confirma el nombre y el apellido de una misma persona, puedes distinguir sus formas de tratamiento. Por ejemplo, la ficha de Hana Mori con grafías `花, 森` puede tener las reglas `花=Hana, 森=Mori`. El campo **Lecturas** admite pares como `花=はな`. **Ver apariciones** muestra la página y la evidencia disponible. En una región puedes confirmar **Habla** o **Destinatario** para que el traductor use esa referencia. Al corregir una ficha, Mika vuelve a poner en espera las regiones automáticas que pueden referirse al personaje. Tus traducciones manuales conservan prioridad.
 
-Cuando Mika identifica un nombre japonés con lectura dudosa, conserva sus caracteres y lo marca para revisión. Puede usar una lectura escrita en el original o una equivalencia confirmada. En los nombres sin ficha, el sufijo `さん` se trata como forma de cortesía neutra cuando puede identificarse sin confundirlo con un parentesco o cargo.
+Si queda un nombre japonés en el borrador, Mika puede recuperar una lectura escrita en el original o una equivalencia confirmada. Cuando la lectura sigue siendo dudosa, puede conservar los caracteres del nombre y marcar la región para revisión. En los nombres sin ficha, el sufijo `さん` se trata como forma de cortesía neutra cuando puede identificarse sin confundirlo con un parentesco o cargo.
+
+### Ajustes de una región
 
 1. Abre una página en **Edición** y selecciona una región en la lista o en la vista **Regiones OCR**.
-2. Compara **OCR** con el recorte del original que aparece sobre el campo. Corrige el texto reconocido o la traducción cuando haga falta. Los detalles muestran, si están disponibles, la confianza, el OCR inicial o alternativo, el motor usado, las propuestas de traducción y la evidencia del revisor.
+2. Compara **OCR** con el recorte del original que aparece sobre el campo. Corrige el texto reconocido o la traducción cuando haga falta. Los detalles muestran, si están disponibles, la confianza, el OCR inicial o alternativo, el motor, la decisión de estilo, las hipótesis de escena, las propuestas de traducción y la cita que usó el revisor.
 3. Ajusta **Idioma** y **Tipo** según la región. Las coordenadas de **Región** se escriben en píxeles como `izquierda, arriba, derecha, abajo`, con origen en la esquina superior izquierda. En **Ajustes** puedes excluir onomatopeyas, carteles, notas o texto decorativo. Estas preferencias se aplican a regiones con el tipo correspondiente.
 4. Usa **Tamaño** para fijar la letra o **Automático** para adaptarla al recuadro. **Desplazamiento** mueve el texto en X o Y. **Fuente → Elegir…** admite archivos locales TTF, OTF y TTC, y **Restaurar** recupera la fuente predeterminada. Puedes aplicar **Negrita**, **Cursiva** y **Contorno** por región.
 5. Pulsa **Guardar**. Mika guarda la edición y actualiza la composición cuando la página se procesa. Si quieres conservar el contenido visible del original en un área, marca **Conservar la región original** y guarda.
@@ -113,7 +147,9 @@ Usa **Retraducir** para volver a traducir la región seleccionada o **Alternativ
 
 Para fijar un nombre o término, pulsa **Guardar par en el glosario** desde una región con ambos textos. En **Ajustes → Editar glosario de la obra**, también puedes escribir un par por línea con el formato `término = traducción`. El glosario está ligado a la obra y se aplica a las traducciones posteriores.
 
-En **Ajustes → Editar memoria narrativa** puedes registrar personajes, apodos, pronombres, relaciones, voz, escenas, eventos y dudas. Escribe una nota por línea con el formato `tipo | página | región | descripción`. La página y la región son opcionales. Anteponer `?` guarda una nota como duda. Mika usa las notas confirmadas junto con diálogos cercanos y referencias previas al traducir con GGUF. La sección **Referencias guardadas** muestra fragmentos y algunas declaraciones de nombres o pronombres detectadas en los diálogos.
+En **Ajustes → Editar memoria narrativa**, la sección **Escenas · Hipótesis del modelo y citas originales** aparece cuando hay escenas disponibles hasta la página seleccionada. Muestra el modelo, el texto original, los posibles interlocutores, la intención y la emoción. Un signo `?` indica que Mika dejó esa identidad sin determinar. Los nombres de intención y emoción pueden aparecer en inglés. Una hipótesis de escena no basta para confirmar un personaje.
+
+También puedes registrar personajes, apodos, pronombres, relaciones, voz, escenas, eventos y dudas. Escribe una nota por línea con el formato `tipo | página | región | descripción`. La página y la región son opcionales. Anteponer `?` guarda una nota como duda. Mika usa las notas confirmadas junto con diálogos cercanos y referencias previas al traducir con GGUF. La sección **Referencias guardadas** muestra fragmentos y algunas declaraciones de nombres o pronombres detectadas en los diálogos.
 
 ```text
 personaje | 2 | | Akira lleva la llave.
@@ -124,23 +160,37 @@ personaje | 2 | | Akira lleva la llave.
 
 **Recursos → Diagnóstico del entorno** muestra información técnica y la presencia de los motores. **Limpiar temporales de render** se ofrece con el trabajo detenido y actúa sobre temporales del programa de más de cinco minutos.
 
-El selector superior permite elegir **Ligero**, **Equilibrado**, **Máxima calidad automática** o **Nocturno**. Ligero reserva más recursos para Windows. **Máxima calidad automática** es el perfil predeterminado, amplía el contexto de un GGUF y permite reintentos selectivos cuando detecta problemas. Nocturno permite usar más hilos. **Según el perfil** mantiene los valores de reserva, hilos, contexto y páginas vecinas del perfil. El control **Páginas vecinas** permite ajustar el alcance del contexto cuando usas GGUF.
+El selector superior ofrece **Ligero**, **Equilibrado**, **Máxima calidad editorial automática** y **Nocturno**. Ligero favorece el ahorro de recursos y Nocturno permite más hilos de traducción. **Según el perfil** mantiene las reservas, los hilos, el contexto y las páginas vecinas del perfil. En **Páginas vecinas** ajustas cuántas páginas se consultan a cada lado.
 
 | Motor | Comportamiento |
 | --- | --- |
-| **Automático** | Escoge entre CPU y Vulkan al cargar el modelo. En **Máxima calidad automática** mantiene un GGUF. Usa PLaMo 2B para japonés a español cuando está instalado y se dejan los modelos en automático. Para otros pares usa el modelo general. En otros perfiles puede recurrir a OPUS-MT de japonés o inglés al español. El estado de la obra indica el motor activo. |
-| **GGUF en CPU** | Usa el modelo contextual en CPU con la reserva de RAM configurada. |
+| **Automático** | Decide entre CPU y Vulkan. En máxima calidad conserva un traductor GGUF. En los demás perfiles puede elegir OPUS‑MT para japonés o inglés al español según el modelo seleccionado y la memoria disponible. |
+| **GGUF en CPU** | Carga el modelo contextual en CPU con la reserva de RAM configurada. |
 | **GGUF en Vulkan** | Solicita aceleración en GPU y necesita margen de RAM y VRAM. |
-| **OPUS-MT ligero** | Traduce cada región en CPU de japonés o inglés al español, con bajo consumo. Aplica coincidencias exactas del glosario. El contexto narrativo y las alternativas se procesan con GGUF. |
+| **OPUS‑MT ligero** | Traduce por región en CPU de japonés o inglés al español. Aplica coincidencias exactas del glosario. Al elegir este motor se omiten el análisis de escenas y la revisión con Qwen. |
 
-**Modelos instalados…** lista los GGUF locales. **Elegir para traducción** selecciona un modelo de esa lista, mientras que **…** permite buscar un archivo local compatible con llama.cpp y con el formato de traducción. **Restaurar** vuelve a Hy-MT3 1.8B Q4_K_M al aplicar los ajustes. Los cambios de motor y perfil se aplican antes de la siguiente traducción cuando corresponde. La dirección de lectura y el idioma de origen se aplican al OCR pendiente. Con una obra seleccionada, los ajustes de procesamiento se guardan para esa obra. El tema, las notificaciones, el muestreo y la reanudación por recursos son preferencias generales.
+**Modelos instalados…** lista los GGUF locales. Para mantener la selección automática, deja vacíos los campos **Modelo GGUF** y **Modelo japonés–español** usando **Restaurar** en cada uno y pulsa **Aplicar ajustes**. Si eliges un traductor general de forma manual, también puede usarse para japonés cuando dejes vacío el campo específico. Los modelos Qwen de análisis se eligen en **Modelo editorial**. El archivo de visión se carga con su modelo compatible.
 
-Al traducir al español, Mika comprueba si el modelo introdujo formas como «vosotros» o «vuestro». En máxima calidad puede pedir otra traducción con tratamiento de «ustedes» cuando el original y el glosario no piden esas formas. La alternativa se acepta si reduce las advertencias. El voseo singular se conserva.
+### Controles editoriales avanzados
 
-Puedes activar dos comprobaciones opcionales en **Ajustes**, seguidas de **Aplicar ajustes**.
+**Análisis y revisión con IA local** viene activado para la traducción al español en máxima calidad y nocturno. **Modelo editorial → Automático** permite usar tamaños distintos durante el análisis de escenas y la revisión. Forzar **Qwen3.5 2B** o **Qwen3.5 4B** limita la selección a ese tamaño. Si faltan el modelo, el componente visual compatible o la memoria para una consulta, Mika puede registrar una excepción y continuar con los controles disponibles.
 
-- **Consultar OCR de Windows en recortes dudosos** añade candidatos de WinRT para regiones horizontales de baja confianza cuando Windows dispone del paquete OCR del idioma. El candidato aparece en **Edición** y el resultado del OCR principal se conserva. En este equipo se comprobó con un recorte sintético en inglés.
-- **Revisión lingüística experimental en máxima calidad** utiliza el Qwen opcional en CPU después de descargar de memoria el traductor. Requiere el GGUF del revisor instalado, margen de RAM y una traducción GGUF con advertencias. Los cambios aceptados conservan una justificación y evidencia comprobables en **Edición**. Consulta los pasos de instalación y las limitaciones observadas antes de activarlo. [Instalación del revisor](INSTALACION.md#revisión-lingüística-experimental) · [Pruebas](PRUEBAS.md#traducción-y-coherencia)
+| Control | Inicial | Qué regula |
+| --- | ---: | --- |
+| **Diálogos por grupo** | 6 | Tamaño objetivo del grupo de análisis. Mika puede dividirlo según el texto y la memoria. Una página puede necesitar varios grupos. |
+| **Segunda lectura semántica** | 1 | Permite recuperar más contexto o solicitar otra lectura de una región dudosa. También habilita la evaluación de una propuesta más breve si falta espacio. |
+| **Recortes de recuperación** | 3 | Limita las zonas que se vuelven a leer para resolver dudas de OCR o recuperar texto omitido. |
+| **Consultas visuales por página** | 1 | Limita las consultas con imagen a Qwen. Con cero se mantienen los controles de geometría y OCR. |
+| **Recortes de OCR final** | 2 | Limita cuántas regiones de riesgo se leen en la imagen compuesta. |
+| **Recomposiciones locales** | 3 | Limita los ensayos de recolocación o reparación de grupos afectados. |
+
+Son límites de trabajo. En páginas sencillas pueden quedar intentos sin usar. Aumentarlos puede prolongar el procesamiento.
+
+**Consultar OCR de Windows en recortes dudosos** añade una lectura opcional para regiones horizontales de baja confianza cuando Windows dispone del paquete OCR del idioma. Puedes consultar el candidato en **Edición**.
+
+Al traducir al español, Mika comprueba si el modelo introdujo «vosotros» o «vuestro». En máxima calidad puede pedir una variante con «ustedes» y contrastarla con el original. Se conserva el voseo singular. La cantidad de avisos por sí sola no justifica sustituir el borrador.
+
+Con una obra seleccionada, los ajustes de procesamiento se guardan para esa obra. La dirección de lectura y el idioma de origen se aplican al OCR pendiente. El tema, las notificaciones, el muestreo y la reanudación por recursos son preferencias generales.
 
 La pestaña **Recursos** muestra el uso de CPU del equipo y de Mika, la RAM libre y ocupada por el programa, la GPU, la VRAM, la temperatura de GPU y la actividad de disco cuando se pueden consultar. También muestra el historial de la cola. Puedes desactivar la gráfica o ampliar el intervalo de **Muestreo** en Ajustes. Los valores de reserva son umbrales de protección. Cuando vuelve a haber margen, puedes pulsar **Reanudar** o dejar que actúe la opción automática si está activada.
 
@@ -163,4 +213,4 @@ Puedes exportar durante el procesamiento. Para imágenes, archivos de páginas, 
 - El OCR, la traducción y la edición de imágenes se ejecutan en el equipo. La comunicación con el motor de traducción se limita al bucle local. Las notificaciones de Windows indican estados del trabajo y se pueden desactivar.
 - La carpeta `.data` contiene la cola, estados, correcciones, glosarios, notas narrativas y páginas generadas. Si quieres respaldar el estado editable, cierra Mika y copia esa carpeta a una ubicación privada junto con los originales referenciados. Los proyectos conservan las rutas de los originales.
 - Las pruebas principales cubren inglés y japonés, incluido japonés vertical, hacia español. También se comprobaron OCR mixto y traducción de frases sintéticas de francés, portugués, italiano, alemán, chino simplificado, chino tradicional, coreano y ruso, con errores observados en coreano y chino tradicional. Los destinos marcados **experimental** requieren validación en tus páginas.
-- Los fondos complejos, el furigana, los efectos tipográficos y el texto pequeño pueden generar excepciones de revisión. El nombre de un personaje puede requerir una lectura escrita o una equivalencia respaldada por la obra. El soporte CBR y la validación prolongada con un repertorio más amplio de obras quedan pendientes. [Pruebas y resultados](PRUEBAS.md) · [Avance del proyecto](../PROGRESO.md)
+- Los fondos complejos, el furigana, los efectos tipográficos y el texto pequeño pueden generar excepciones de revisión. El nombre de un personaje puede requerir una lectura escrita o una equivalencia respaldada por la obra. El formato CBR sigue fuera de los formatos de importación admitidos. Las mediciones de las pruebas corresponden a las muestras indicadas en cada informe. [Pruebas y resultados](PRUEBAS.md) · [Avance del proyecto](../PROGRESO.md)

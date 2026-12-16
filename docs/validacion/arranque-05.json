@@ -1,0 +1,12 @@
+{
+  "title": "Mika Translator · Manga Translation Studio",
+  "application": "Mika Translator",
+  "both_visible": true,
+  "japanese": true,
+  "mode": "quality",
+  "mode_label": "Máxima calidad editorial automática",
+  "editorial": true,
+  "policy": "natural",
+  "model": "auto",
+  "stages": "Páginas · 3 con OCR · 3 con traducción · 0 en composición · 3 supervisadas · 0 con excepciones\nRegiones · 34 detectadas · 7 traducidas · 7 compuestas · 7 recuperadas · 27 conservadas"
+}

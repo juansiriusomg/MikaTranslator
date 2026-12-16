@@ -4,7 +4,7 @@ Manga Translation Studio usa Python 3.12.16 x64, Qt 6.12 y binarios precompilado
 
 ## Primera instalación y arranque
 
-Abre PowerShell en la carpeta del proyecto. Para una instalación completa desde cero se recomiendan 15 GiB libres más el espacio de las obras. Los cinco GGUF suman 7.849.832.544 bytes (7,31 GiB). El instalador reserva otros 4 GiB al comprobar el espacio antes de instalar Python. El entorno, las descargas en caché y las copias de pesos sustituidos pueden necesitar espacio adicional. Mantén la conexión disponible durante las descargas iniciales. La instalación se ejecuta con prioridad inferior a la normal.
+Abre PowerShell en la carpeta del proyecto. Para una instalación completa desde cero se recomiendan 15 GiB libres más el espacio de las obras. Los seis GGUF suman 8.518.059.808 bytes (7,93 GiB). El instalador reserva otros 4 GiB al comprobar el espacio antes de instalar Python. El entorno, las descargas en caché y las copias de pesos sustituidos pueden necesitar espacio adicional. Mantén la conexión disponible durante las descargas iniciales. La instalación se ejecuta con prioridad inferior a la normal.
 
 ```powershell
 .\INSTALAR.bat
@@ -12,7 +12,7 @@ Abre PowerShell en la carpeta del proyecto. Para una instalación completa desde
 .\INICIAR.bat
 ```
 
-- `INSTALAR.bat` prepara `.runtime`, instala el intérprete en `.runtime/python`, instala los paquetes fijados en `.venv` y prepara en `models` Hy-MT3, PLaMo, Qwen3.5 de 2B y 4B, el proyector visual de 4B, MI-GAN, Comic Text Detector y LaMa. También instala los reconocedores OCR adicionales, la morfología japonesa e intenta preparar los modelos ligeros. Una instalación posterior reutiliza los binarios, el caché y las descargas verificadas. [Bloqueo de dependencias](../requirements.txt)
+- `INSTALAR.bat` prepara `.runtime`, instala el intérprete en `.runtime/python`, instala los paquetes fijados en `.venv` y prepara en `models` Hy-MT3, PLaMo, Qwen3.5 de 2B y 4B, sus dos proyectores visuales, MI-GAN, Comic Text Detector y LaMa. También instala los reconocedores OCR adicionales, la morfología japonesa e intenta preparar los modelos ligeros. Una instalación posterior reutiliza los binarios, el caché y las descargas verificadas. [Bloqueo de dependencias](../requirements.txt)
 - `DIAGNOSTICO.bat` muestra Windows, CPU, RAM, disco, la GPU NVIDIA, las versiones de paquetes, los recursos OCR adicionales y el estado de los motores y modelos. `-VerifyModel` comprueba SHA-256 de los GGUF, los cuatro recursos OCR externos y los ONNX de reconstrucción presentes. Devuelve `1` ante diferencias, tamaño incorrecto o ausencia de un componente obligatorio del perfil. Comprueba la presencia de Sudachi y su diccionario en la instalación completa. `-ModelsOnly` omite consultas del sistema, Python y motores. El diagnóstico no abre documentos ni ejecuta inferencias. Los presupuestos de memoria de Vulkan y las cifras de NVIDIA se incluyen por separado porque cada interfaz los calcula de manera distinta.
 - `INICIAR.bat` abre la aplicación desde el directorio del proyecto usando el intérprete `pythonw.exe` de `.venv`. Puedes abrirlo con doble clic después de instalar.
 
@@ -61,7 +61,7 @@ Cierra la aplicación antes de reparar para que Windows libere las bibliotecas y
 .\DIAGNOSTICO.bat -VerifyModel
 ```
 
-La reparación reinstala los paquetes fijados, restaura ambos motores desde sus archivos verificados y comprueba Hy-MT3, el OCR adicional y la traducción ligera. También recupera los componentes pedidos en `.runtime/installation-components.txt`, incluso si se perdió un archivo. El instalador guarda esa lista antes de las descargas. En una instalación anterior con Hy-MT3 y sin lista, `REPARAR.bat` conserva la selección que encuentra en disco. Si hay un Qwen3.5 4B o su proyector, verifica ambos. Para actualizar al conjunto completo o reconstruir una lista dañada usa `REPARAR.bat -InstallEditorial`. Recupera un peso si su comprobación falla. Si encuentra un GGUF distinto en una de las rutas fijadas, lo conserva en `.runtime/downloads` con un nombre fechado al colocar el archivo verificado. Los proyectos, los originales, las traducciones y las bases de datos se conservan.
+La reparación reinstala los paquetes fijados, restaura ambos motores desde sus archivos verificados y comprueba Hy-MT3, el OCR adicional y la traducción ligera. También recupera los componentes pedidos en `.runtime/installation-components.txt`, incluso si se perdió un archivo. El instalador guarda esa lista antes de las descargas. En una instalación anterior con Hy-MT3 y sin lista, `REPARAR.bat` conserva la selección que encuentra en disco. Si hay un Qwen3.5 4B o su proyector, verifica ambos. Cuando una reparación incluye los dos modelos Qwen, también recupera el proyector ligero. Para actualizar al conjunto completo o reconstruir una lista dañada usa `REPARAR.bat -InstallEditorial`. Recupera un peso si su comprobación falla. Si encuentra un GGUF distinto en una de las rutas fijadas, lo conserva en `.runtime/downloads` con un nombre fechado al colocar el archivo verificado. Los proyectos, los originales, las traducciones y las bases de datos se conservan.
 
 ## Procedencia e integridad
 
@@ -74,6 +74,7 @@ El instalador comprueba SHA-256 de los archivos descargados antes de usarlos. `u
 | `llama-b13079-bin-win-vulkan-x64.zip` | `25a2dab9aefb5b46b4585479b9e8683fd0ff68f43ad06ba41639383a6fc1ec2e` |
 | `Hy-MT3-1.8B-Q4_K_M.gguf` | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` |
 | `plamo-3-translate-2b-Q4_K_M.gguf` | `1ffd9073afcc70e35ccc942428aa2b73d7aa2b9ea779bf504b775369e0276c13` |
+| `Qwen3.5-2B-mmproj-F16.gguf` | `7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7` |
 | `Qwen3.5-4B-Q4_K_M.gguf` | `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4` |
 | `Qwen3.5-4B-mmproj-F16.gguf` | `cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864` |
 | `Qwen3.5-2B-Q4_K_M.gguf` | `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223` |
@@ -96,10 +97,11 @@ La carpeta `models` contiene dos cuantizaciones Q4_K_M de Unsloth. Tanto los [or
 | Recurso | Tamaño en bytes | Procedencia |
 | --- | ---: | --- |
 | `Qwen3.5-2B-Q4_K_M.gguf` | 1.280.835.840 | [Revisión de 2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/tree/f6d5376be1edb4d416d56da11e5397a961aca8ae) |
+| `Qwen3.5-2B-mmproj-F16.gguf` | 668.227.264 | [Proyector F16 de 2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/tree/f6d5376be1edb4d416d56da11e5397a961aca8ae) |
 | `Qwen3.5-4B-Q4_K_M.gguf` | 2.740.937.888 | [Revisión de 4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523) |
 | `Qwen3.5-4B-mmproj-F16.gguf` | 672.423.616 | [Archivo remoto mmproj-F16.gguf de la misma revisión](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523) |
 
-El proyector se guarda con el prefijo del modelo para impedir confundirlo con el de otra variante. El instalador prepara solo el proyector de 4B. En Ajustes puedes elegir el modelo editorial. En automático, Mika usa los pesos disponibles según el trabajo y el margen de memoria. La traducción, la revisión y las consultas visuales se ejecutan en fases separadas. La verificación de los archivos comprueba su integridad. Las pruebas de inferencia y el análisis del rendimiento se describen en [Pruebas](PRUEBAS.md).
+El proyector se guarda con el prefijo del modelo para impedir confundirlo con el de otra variante. El perfil completo instala ambos proyectores. Con `-InstallReviewer` se instala únicamente el modelo textual de 2B junto a la base. En Ajustes puedes elegir el modelo editorial. En automático, Mika usa los pesos disponibles según el trabajo y el margen de memoria. La traducción, la revisión y las consultas visuales se ejecutan en fases separadas. La verificación de los archivos comprueba su integridad. Las pruebas de inferencia y el análisis del rendimiento se describen en [Pruebas](PRUEBAS.md).
 
 ## Reconstrucción de fondos
 

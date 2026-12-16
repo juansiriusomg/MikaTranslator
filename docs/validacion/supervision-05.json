@@ -1,0 +1,712 @@
+{
+  "injected": 15,
+  "classified": 15,
+  "missed": [],
+  "correct_action": 15,
+  "improved": 13,
+  "controls": 5,
+  "false_positives": [],
+  "seconds": 5.172,
+  "results": [
+    {
+      "case": "untranslated",
+      "signals": [
+        "untranslated"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "changed": [
+        109,
+        153,
+        323,
+        275
+      ],
+      "seconds": 0.563,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "isolated_reflow",
+          "causes": [
+            "untranslated"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "wrong_dialogue",
+      "signals": [
+        "wrong_dialogue"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [
+        "wrong_dialogue"
+      ],
+      "methods": [],
+      "changed": null,
+      "seconds": 0.062,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 967,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.3582,
+        "color_in_left": 0
+      },
+      "improved": false,
+      "attempts": [],
+      "warnings": []
+    },
+    {
+      "case": "truncated",
+      "signals": [
+        "truncated"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "changed": [
+        109,
+        153,
+        323,
+        275
+      ],
+      "seconds": 0.219,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "isolated_reflow",
+          "causes": [
+            "truncated"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "small_text",
+      "signals": [
+        "small_text"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "changed": [
+        109,
+        153,
+        323,
+        275
+      ],
+      "seconds": 0.203,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "isolated_reflow",
+          "causes": [
+            "small_text"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "collision",
+      "signals": [
+        "collision",
+        "overflow"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "joint_reflow"
+      ],
+      "changed": [
+        109,
+        152,
+        721,
+        277
+      ],
+      "seconds": 0.344,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 5922,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "joint_reflow",
+          "causes": [
+            "collision",
+            "overflow"
+          ],
+          "result": "accepted",
+          "region_ids": [
+            "r0",
+            "r1"
+          ]
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "residual_name",
+      "signals": [
+        "residual_name"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [
+        "residual_name"
+      ],
+      "methods": [],
+      "changed": null,
+      "seconds": 0.046,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 839,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.1704,
+        "color_in_left": 0
+      },
+      "improved": false,
+      "attempts": [],
+      "warnings": []
+    },
+    {
+      "case": "missing_symbol",
+      "signals": [
+        "missing_symbol"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "protect_symbol"
+      ],
+      "changed": [
+        312,
+        238,
+        333,
+        259
+      ],
+      "seconds": 0.047,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 1227,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.4049,
+        "color_in_left": 292
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "protect_symbol",
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "bad_repair",
+      "signals": [
+        "bad_repair"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "wider_ink"
+      ],
+      "changed": [
+        109,
+        153,
+        323,
+        275
+      ],
+      "seconds": 0.203,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "wider_ink",
+          "causes": [
+            "bad_repair"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "overflow",
+      "signals": [
+        "overflow"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "changed": [
+        109,
+        104,
+        323,
+        275
+      ],
+      "seconds": 0.219,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "isolated_reflow",
+          "causes": [
+            "overflow"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "illegible",
+      "signals": [
+        "illegible"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "contrast"
+      ],
+      "changed": [
+        109,
+        153,
+        321,
+        276
+      ],
+      "seconds": 0.171,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 5909,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0207,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "contrast",
+          "causes": [
+            "illegible"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "outside",
+      "signals": [
+        "outside"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "restore_original"
+      ],
+      "changed": [
+        700,
+        54,
+        745,
+        57
+      ],
+      "seconds": 0.031,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 1227,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.4049,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": null,
+          "method": "restore_original",
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "wrong_category",
+      "signals": [
+        "wrong_category"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "verified_category"
+      ],
+      "changed": [
+        109,
+        153,
+        323,
+        275
+      ],
+      "seconds": 0.172,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "verified_category",
+          "causes": [
+            "wrong_category"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "source_ink",
+      "signals": [
+        "bad_repair",
+        "source_ink"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "wider_ink"
+      ],
+      "changed": [
+        109,
+        153,
+        323,
+        275
+      ],
+      "seconds": 0.157,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "wider_ink",
+          "causes": [
+            "bad_repair",
+            "source_ink"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "imbalance",
+      "signals": [
+        "imbalance"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "changed": [
+        109,
+        135,
+        323,
+        275
+      ],
+      "seconds": 0.141,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "isolated_reflow",
+          "causes": [
+            "imbalance"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "font",
+      "signals": [
+        "font"
+      ],
+      "classified": true,
+      "recovery_selected": true,
+      "pending": [],
+      "methods": [
+        "isolated_reflow"
+      ],
+      "changed": [
+        109,
+        153,
+        323,
+        275
+      ],
+      "seconds": 0.157,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 6025,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0264,
+        "color_in_left": 0
+      },
+      "improved": true,
+      "attempts": [
+        {
+          "region_id": "r0",
+          "method": "isolated_reflow",
+          "causes": [
+            "font"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "case": "white",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "changed": null,
+      "seconds": 0.031,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 1227,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.4049,
+        "color_in_left": 0
+      },
+      "improved": false,
+      "attempts": [],
+      "warnings": []
+    },
+    {
+      "case": "dark",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "changed": null,
+      "seconds": 0.047,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 53061,
+        "right_ink": 53311,
+        "original_ink_overlap": 0.985,
+        "color_in_left": 0
+      },
+      "improved": false,
+      "attempts": [],
+      "warnings": []
+    },
+    {
+      "case": "preserved",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "changed": null,
+      "seconds": 0.032,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 1179,
+        "right_ink": 1016,
+        "original_ink_overlap": 1.0,
+        "color_in_left": 0
+      },
+      "improved": false,
+      "attempts": [],
+      "warnings": []
+    },
+    {
+      "case": "empty",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "changed": null,
+      "seconds": 0.032,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 0,
+        "right_ink": 1016,
+        "original_ink_overlap": 0.0,
+        "color_in_left": 0
+      },
+      "improved": false,
+      "attempts": [],
+      "warnings": []
+    },
+    {
+      "case": "dots",
+      "signals": [],
+      "classified": false,
+      "recovery_selected": false,
+      "pending": [],
+      "methods": [],
+      "changed": null,
+      "seconds": 0.031,
+      "pixels": {
+        "exterior_changed": 0,
+        "left_ink": 111,
+        "right_ink": 1016,
+        "original_ink_overlap": 1.0,
+        "color_in_left": 0
+      },
+      "improved": false,
+      "attempts": [],
+      "warnings": []
+    }
+  ],
+  "local_cpu_ocr": [
+    {
+      "case": "white",
+      "recovered": true,
+      "attempts": [
+        {
+          "code": "unread_balloon",
+          "box": [
+            36,
+            114,
+            395,
+            314
+          ],
+          "status": "accepted",
+          "reason": "corroborated",
+          "region_id": "recovered-0001",
+          "confidence": 0.9935
+        }
+      ],
+      "post_ocr": {
+        "region_id": "r0",
+        "status": "match",
+        "confidence": 1.0,
+        "similarity": 1.0
+      },
+      "confirmed": true
+    },
+    {
+      "case": "dark",
+      "recovered": true,
+      "attempts": [
+        {
+          "code": "unread_balloon",
+          "box": [
+            32,
+            110,
+            399,
+            318
+          ],
+          "status": "accepted",
+          "reason": "corroborated",
+          "polarity": "dark",
+          "region_id": "recovered-0001",
+          "confidence": 0.9999
+        }
+      ],
+      "post_ocr": {
+        "region_id": "r0",
+        "status": "match",
+        "confidence": 1.0,
+        "similarity": 1.0
+      },
+      "confirmed": true
+    }
+  ],
+  "seconds_including_ocr": 7.485
+}

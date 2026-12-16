@@ -1,0 +1,681 @@
+{
+  "run": "escenas-05/",
+  "metrics": {
+    "director": {
+      "inputs": "051bd14c8118558238676d19247ea6e24e6d0bcbb2e8b05a649576b81744837b",
+      "stage": "director",
+      "seconds": 39.5,
+      "model": "Qwen3.5-2B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "min_ram": 6531,
+      "min_vram": 1747,
+      "rss_peak_mib": 1995
+    },
+    "C": {
+      "inputs": "051bd14c8118558238676d19247ea6e24e6d0bcbb2e8b05a649576b81744837b",
+      "stage": "C",
+      "seconds": 27.5,
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "min_ram": 6370,
+      "min_vram": 1635,
+      "rss_peak_mib": 2113
+    },
+    "E": {
+      "inputs": "051bd14c8118558238676d19247ea6e24e6d0bcbb2e8b05a649576b81744837b",
+      "stage": "E",
+      "seconds": 257.3,
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "min_ram": 4839,
+      "min_vram": 1319,
+      "rss_peak_mib": 3656
+    }
+  },
+  "discourse": {
+    "C": {
+      "matches": 5,
+      "count": 9,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Dallo a Misaki.",
+          "pass": false
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no lo pierdas.",
+          "pass": false
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …No abras bajo ningún concepto esa caja.",
+          "pass": true
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres muy puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Quítate de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerte.",
+          "pass": false
+        }
+      ]
+    },
+    "E": {
+      "matches": 9,
+      "count": 9,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Pásasela a Misaki.",
+          "pass": true
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no la pierdas.",
+          "pass": true
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …No abras bajo ningún concepto esa caja.",
+          "pass": true
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres muy puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Quítate de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Nagisa está esperando en la estación.",
+          "pass": true
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recoger a Nagisa.",
+          "pass": true
+        }
+      ]
+    }
+  },
+  "C": [
+    {
+      "id": "r1",
+      "original": "これが倉庫の鍵だ。",
+      "translation": "Esta es la llave del almacén."
+    },
+    {
+      "id": "r2",
+      "original": "美咲に渡してくれ。",
+      "translation": "Dallo a Misaki."
+    },
+    {
+      "id": "r3",
+      "original": "彼女に？",
+      "translation": "¿Para ella?"
+    },
+    {
+      "id": "r4",
+      "original": "うん、なくさないでね。",
+      "translation": "Sí, no lo pierdas."
+    },
+    {
+      "id": "r1",
+      "original": "明日は…",
+      "translation": "Mañana…"
+    },
+    {
+      "id": "r2",
+      "original": "…絶対にあの箱を開けないで。",
+      "translation": "…No abras bajo ningún concepto esa caja."
+    },
+    {
+      "id": "r3",
+      "original": "どうして？",
+      "translation": "¿Por qué?"
+    },
+    {
+      "id": "r4",
+      "original": "まだ届いてないから。",
+      "translation": "Porque aún no ha llegado."
+    },
+    {
+      "id": "r1",
+      "original": "もう二時間も待ったぞ。",
+      "translation": "Ya he esperado dos horas."
+    },
+    {
+      "id": "r2",
+      "original": "さすが、時間に正確だね。",
+      "translation": "Como era de esperar, eres muy puntual."
+    },
+    {
+      "id": "r3",
+      "original": "ごめん、電車が遅れた。",
+      "translation": "Lo siento, el tren se retrasó."
+    },
+    {
+      "id": "r4",
+      "original": "言い訳はもういい。",
+      "translation": "Ya basta de excusas."
+    },
+    {
+      "id": "r5",
+      "original": "出て行け！",
+      "translation": "¡Quítate de aquí!"
+    },
+    {
+      "id": "r1",
+      "original": "渚（なぎさ）はどこ？",
+      "translation": "¿Dónde está Nagisa?"
+    },
+    {
+      "id": "r2",
+      "original": "駅で待ってるよ。",
+      "translation": "Te espero en la estación.",
+      "reference_option": {
+        "original": "駅で待ってるよ。",
+        "topic_quote": "渚（なぎさ）はどこ",
+        "role": "subject",
+        "name": "Nagisa",
+        "question": "渚（なぎさ）はどこ？",
+        "expanded": "Nagisaは駅で待ってるよ。",
+        "spanish": "Nagisa está esperando en la estación.",
+        "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r3",
+      "original": "えっ？",
+      "translation": "¿Eh?"
+    },
+    {
+      "id": "r4",
+      "original": "じゃ、迎えに行こう。",
+      "translation": "Entonces, vamos a recogerte.",
+      "reference_option": {
+        "original": "じゃ、迎えに行こう。",
+        "topic_quote": "渚（なぎさ）はどこ",
+        "role": "object",
+        "name": "Nagisa",
+        "question": "渚（なぎさ）はどこ？",
+        "expanded": "じゃ、Nagisaを迎えに行こう。",
+        "spanish": "Entonces, vamos a recoger a Nagisa.",
+        "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+      }
+    }
+  ],
+  "E": [
+    {
+      "id": "r1",
+      "original": "これが倉庫の鍵だ。",
+      "translation": "Esta es la llave del almacén.",
+      "semantic_review": {
+        "region_id": "r1",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "これが倉庫の鍵だ。",
+        "verified": true,
+        "translation": "Esta es la llave del almacén.",
+        "scene": "p1-r1-4b410043ca",
+        "context_ids": [
+          "r2",
+          "r3",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r2",
+      "original": "美咲に渡してくれ。",
+      "translation": "Pásasela a Misaki.",
+      "semantic_review": {
+        "region_id": "r2",
+        "decision": "correct",
+        "category": "meaning",
+        "evidence": "美咲に渡してくれ。",
+        "verified": true,
+        "translation": "Pásasela a Misaki.",
+        "scene": "p1-r1-4b410043ca",
+        "context_ids": [
+          "r1",
+          "r3",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "comparison": {
+          "quote": "美咲に渡してくれ。",
+          "better": "B"
+        },
+        "candidate": "Pásasela a Misaki."
+      }
+    },
+    {
+      "id": "r3",
+      "original": "彼女に？",
+      "translation": "¿Para ella?",
+      "semantic_review": {
+        "region_id": "r3",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "彼女に？",
+        "verified": true,
+        "translation": "¿Para ella?",
+        "scene": "p1-r1-4b410043ca",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r4",
+      "original": "うん、なくさないでね。",
+      "translation": "Sí, no la pierdas.",
+      "semantic_review": {
+        "region_id": "r4",
+        "decision": "correct",
+        "category": "meaning",
+        "evidence": "うん、なくさないでね。",
+        "verified": true,
+        "translation": "Sí, no la pierdas.",
+        "scene": "p1-r1-4b410043ca",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r3"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "comparison": {
+          "quote": "うん、なくさないでね。",
+          "better": "B"
+        },
+        "candidate": "Sí, no la pierdas."
+      }
+    },
+    {
+      "id": "r1",
+      "original": "明日は…",
+      "translation": "Mañana…",
+      "semantic_review": {
+        "region_id": "r1",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "明日は…",
+        "verified": true,
+        "translation": "Mañana…",
+        "scene": "p2-r1-0431470a7d",
+        "context_ids": [
+          "r2",
+          "r3",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r2",
+      "original": "…絶対にあの箱を開けないで。",
+      "translation": "…No abras bajo ningún concepto esa caja.",
+      "semantic_review": {
+        "region_id": "r2",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "…絶対にあの箱を開けないで。",
+        "verified": true,
+        "translation": "…No abras bajo ningún concepto esa caja.",
+        "scene": "p2-r1-0431470a7d",
+        "context_ids": [
+          "r1",
+          "r3",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "comparison": {
+          "quote": "絶対にあの箱を開けないで",
+          "better": "A"
+        },
+        "candidate": "…¡No abras bajo ninguna circunstancia esa caja!",
+        "reason": "previous_preferred"
+      }
+    },
+    {
+      "id": "r3",
+      "original": "どうして？",
+      "translation": "¿Por qué?",
+      "semantic_review": {
+        "region_id": "r3",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "どうして？",
+        "verified": true,
+        "translation": "¿Por qué?",
+        "scene": "p2-r1-0431470a7d",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r4",
+      "original": "まだ届いてないから。",
+      "translation": "Porque aún no ha llegado.",
+      "semantic_review": {
+        "region_id": "r4",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "まだ届いてないから。",
+        "verified": true,
+        "translation": "Porque aún no ha llegado.",
+        "scene": "p2-r1-0431470a7d",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r3"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r1",
+      "original": "もう二時間も待ったぞ。",
+      "translation": "Ya he esperado dos horas.",
+      "semantic_review": {
+        "region_id": "r1",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "もう二時間も待ったぞ。",
+        "verified": true,
+        "translation": "Ya he esperado dos horas.",
+        "scene": "p3-r1-79c8db5faa",
+        "context_ids": [
+          "r2",
+          "r3",
+          "r4",
+          "r5"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "comparison": {
+          "quote": "もう二時間も待ったぞ。",
+          "better": "A"
+        },
+        "candidate": "¡Ya he esperado dos horas!",
+        "reason": "previous_preferred"
+      }
+    },
+    {
+      "id": "r2",
+      "original": "さすが、時間に正確だね。",
+      "translation": "Como era de esperar, eres muy puntual.",
+      "semantic_review": {
+        "region_id": "r2",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "さすが、時間に正確だね。",
+        "verified": true,
+        "translation": "Como era de esperar, eres muy puntual.",
+        "scene": "p3-r1-79c8db5faa",
+        "context_ids": [
+          "r1",
+          "r3",
+          "r4",
+          "r5"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r3",
+      "original": "ごめん、電車が遅れた。",
+      "translation": "Lo siento, el tren se retrasó.",
+      "semantic_review": {
+        "region_id": "r3",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "ごめん、電車が遅れた。",
+        "verified": true,
+        "translation": "Lo siento, el tren se retrasó.",
+        "scene": "p3-r1-79c8db5faa",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r4",
+          "r5"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r4",
+      "original": "言い訳はもういい。",
+      "translation": "Ya basta de excusas.",
+      "semantic_review": {
+        "region_id": "r4",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "言い訳はもういい。",
+        "verified": true,
+        "translation": "Ya basta de excusas.",
+        "scene": "p3-r1-79c8db5faa",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r3",
+          "r5"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r5",
+      "original": "出て行け！",
+      "translation": "¡Quítate de aquí!",
+      "semantic_review": {
+        "region_id": "r5",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "出て行け！",
+        "verified": true,
+        "translation": "¡Quítate de aquí!",
+        "scene": "p3-r1-79c8db5faa",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r3",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r1",
+      "original": "渚（なぎさ）はどこ？",
+      "translation": "¿Dónde está Nagisa?",
+      "semantic_review": {
+        "region_id": "r1",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "渚（なぎさ）はどこ？",
+        "verified": true,
+        "translation": "¿Dónde está Nagisa?",
+        "scene": "p4-r1-2596940680",
+        "context_ids": [
+          "r2",
+          "r3",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r2",
+      "original": "駅で待ってるよ。",
+      "translation": "Nagisa está esperando en la estación.",
+      "reference_option": {
+        "original": "駅で待ってるよ。",
+        "topic_quote": "渚（なぎさ）はどこ",
+        "role": "subject",
+        "name": "Nagisa",
+        "question": "渚（なぎさ）はどこ？",
+        "expanded": "Nagisaは駅で待ってるよ。",
+        "spanish": "Nagisa está esperando en la estación.",
+        "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+      },
+      "semantic_review": {
+        "region_id": "r2",
+        "decision": "correct",
+        "category": "reference",
+        "evidence": "駅で待ってるよ。",
+        "verified": true,
+        "translation": "Nagisa está esperando en la estación.",
+        "scene": "p4-r1-2596940680",
+        "context_ids": [
+          "r1",
+          "r3",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "reference_check": {
+          "original": "駅で待ってるよ。",
+          "topic_quote": "渚（なぎさ）はどこ",
+          "role": "subject",
+          "name": "Nagisa",
+          "question": "渚（なぎさ）はどこ？",
+          "expanded": "Nagisaは駅で待ってるよ。",
+          "spanish": "Nagisa está esperando en la estación.",
+          "model": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "status": "candidate",
+          "quote": "駅で待ってるよ。"
+        },
+        "comparison": {
+          "quote": "駅で待ってるよ。",
+          "better": "A"
+        },
+        "candidate": "Nagisa está esperando en la estación.",
+        "reverse_comparison": {
+          "quote": "駅で待ってるよ。",
+          "better": "B"
+        }
+      }
+    },
+    {
+      "id": "r3",
+      "original": "えっ？",
+      "translation": "¿Eh?",
+      "semantic_review": {
+        "region_id": "r3",
+        "decision": "keep",
+        "category": "faithful",
+        "evidence": "えっ？",
+        "verified": true,
+        "translation": "¿Eh?",
+        "scene": "p4-r1-2596940680",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r4"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf"
+      }
+    },
+    {
+      "id": "r4",
+      "original": "じゃ、迎えに行こう。",
+      "translation": "Entonces, vamos a recoger a Nagisa.",
+      "reference_option": {
+        "original": "じゃ、迎えに行こう。",
+        "topic_quote": "渚（なぎさ）はどこ",
+        "role": "object",
+        "name": "Nagisa",
+        "question": "渚（なぎさ）はどこ？",
+        "expanded": "じゃ、Nagisaを迎えに行こう。",
+        "spanish": "Entonces, vamos a recoger a Nagisa.",
+        "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+      },
+      "semantic_review": {
+        "region_id": "r4",
+        "decision": "correct",
+        "category": "reference",
+        "evidence": "じゃ、迎えに行こう。",
+        "verified": true,
+        "translation": "Entonces, vamos a recoger a Nagisa.",
+        "scene": "p4-r1-2596940680",
+        "context_ids": [
+          "r1",
+          "r2",
+          "r3"
+        ],
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "reference_check": {
+          "original": "じゃ、迎えに行こう。",
+          "topic_quote": "渚（なぎさ）はどこ",
+          "role": "object",
+          "name": "Nagisa",
+          "question": "渚（なぎさ）はどこ？",
+          "expanded": "じゃ、Nagisaを迎えに行こう。",
+          "spanish": "Entonces, vamos a recoger a Nagisa.",
+          "model": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "status": "candidate",
+          "quote": "じゃ、迎えに行こう。"
+        },
+        "comparison": {
+          "quote": "じゃ、迎えに行こう。",
+          "better": "A"
+        },
+        "candidate": "Entonces, vamos a recoger a Nagisa.",
+        "reverse_comparison": {
+          "quote": "じゃ、迎えに行こう。",
+          "better": "B"
+        }
+      }
+    }
+  ],
+  "lexical": {
+    "C": 16,
+    "E": 16
+  }
+}

@@ -26,6 +26,10 @@ Cada ensayo consume una unidad de `supervision_retries`. El supervisor comprueba
 
 La vista reducida orienta la búsqueda. Las comprobaciones de tinta y de píxeles externos usan las máscaras a resolución de página. En ausencia del proyector visual o de una respuesta válida, siguen disponibles los controles de geometría, cobertura, OCR y texto.
 
+Una discrepancia semántica aún vigente puede activar la consulta con imagen, incluso si las letras caben. El envío incluye la categoría de duda y la intención cuando hay una cita válida. Una consulta ya completada se registra antes de la auditoría, junto con su huella, los intentos y las posibles propuestas más breves. Así una pausa posterior conserva la respuesta. Una interrupción durante la generación permite reintentar. Una respuesta completa inválida agota un intento. Al recomponer expresamente se abre un presupuesto nuevo, con reutilización de los resultados válidos para la misma entrada. Las [pruebas de pausa](../tests/test_visual_retries.py) comprueban estas diferencias al reabrir SQLite.
+
+Si el OCR posterior contradice una línea y quedan intentos para arreglarla, se reserva una lectura de confirmación. La recuperación se descarta cuando la nueva comprobación sigue contradiciendo la traducción. Si falta presupuesto para confirmarla, se mantiene el resultado anterior y se registra la incidencia. Los [controles de borradores en varios idiomas](../tests/test_narrative_safeguards.py) verifican que una mezcla accidental de japonés y español se mantenga como borrador sin eliminar el texto original y sin sumar una traducción a la cobertura. Las traducciones manuales y las grafías explícitas del glosario tienen prioridad.
+
 ## Recuperación y límites
 
 1. [balloon_inventory.py](../app/balloon_inventory.py) busca papel claro y oscuro. Distingue recintos vacíos, puntuación, tinta dudosa, regiones reconocidas o preservadas, huecos y posibles fragmentos. Para buscar una segunda línea descuenta los glifos conocidos y su margen.

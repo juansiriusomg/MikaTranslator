@@ -1,0 +1,383 @@
+{
+  "input_sha256": "d018d233c9cdb07c8d0dbd5a431170d3d9031bedc47b716b23bf1cce87aa2355",
+  "annotation_sha256": "d5f0af84dfa4d458d4efaad5094228c13a2301aefed7da370614a642875f08f8",
+  "checkout_commit": "b56d9fc8e03cc3830451029bd1c5bab84e1c3a50",
+  "app_sha256": "ffa32a27c1036932acd088b0913dbbf1b686e55bf209d856ba3fd9d0c49fda03",
+  "recovery_app_sha256": "81f9bc389201c963dc774704d7623c6e8ca573c9bc2d2f7526f387da11c95057",
+  "timing_scope": "recovery and export only, previous aborted process unavailable",
+  "interrupted_phases": [
+    "done",
+    "rendering",
+    "ocr"
+  ],
+  "recovered_phases": [
+    "done",
+    "translated",
+    "ocr"
+  ],
+  "page2_translation_preserved": true,
+  "summary": {
+    "outside_pixels": 0,
+    "pages_pending_review": 1,
+    "warnings": 3,
+    "extra_regions": 27,
+    "dialogue": {
+      "detected": 6,
+      "translation": 6,
+      "composed": 6,
+      "verified": 4,
+      "preserved": 0,
+      "recovered": 6,
+      "total": 6,
+      "cer": 0.0
+    },
+    "sign": {
+      "detected": 1,
+      "translation": 1,
+      "composed": 1,
+      "verified": 1,
+      "preserved": 0,
+      "recovered": 1,
+      "total": 1,
+      "cer": 0.0
+    }
+  },
+  "paused": {
+    "seconds": 108.92,
+    "ram_before_mib": 6654,
+    "ram_min_mib": 3028,
+    "rss_peak_mib": 3881,
+    "ram_after_mib": 6802,
+    "vram_before_mib": 2791,
+    "vram_min_mib": 1327,
+    "vram_after_mib": 2791,
+    "local_connection_samples": 60,
+    "status": "paused"
+  },
+  "resumed": {
+    "seconds": 137.12,
+    "ram_before_mib": 6100,
+    "ram_min_mib": 3006,
+    "rss_peak_mib": 2914,
+    "ram_after_mib": 5902,
+    "vram_before_mib": 2676,
+    "vram_min_mib": 1302,
+    "vram_after_mib": 2575,
+    "local_connection_samples": 76,
+    "status": "review"
+  },
+  "exports": {
+    "pdf": {
+      "sha256": "ab81f8860c9bac42160a07e3ea8ddafe14c6affbe8baf49b095afb6ccaf9ebdf",
+      "pages": 3,
+      "bytes": 626007
+    },
+    "cbz": {
+      "sha256": "7894429f5c21bb27ef201825c575fa3c4bfed8140ff782199d2430ef700f5189",
+      "pages": 3,
+      "bytes": 745398,
+      "exact_pages": true
+    }
+  },
+  "export_seconds": 0.169,
+  "input_identical": true,
+  "first_image_preserved": true,
+  "recovery_seconds": 137.953,
+  "extra_preserved": 27,
+  "extra_translations": 0,
+  "pages": [
+    {
+      "page": 1,
+      "phase": "done",
+      "warnings": [],
+      "editorial_calls": [
+        {
+          "task": "scene",
+          "model": "Qwen3.5-2B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 333,
+          "output_tokens": 171,
+          "seconds": 9.188
+        },
+        {
+          "task": "review",
+          "model": "Qwen3.5-4B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 374,
+          "output_tokens": 116,
+          "seconds": 32.609
+        },
+        {
+          "task": "compare",
+          "model": "Qwen3.5-4B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 241,
+          "output_tokens": 39,
+          "seconds": 17.641
+        }
+      ],
+      "outside_pixels": 0,
+      "semantic": {
+        "eligible": 2,
+        "evaluated": 2,
+        "verified": 2,
+        "changed": 0
+      },
+      "editorial_exceptions": null,
+      "timings": {
+        "ocr": 6.031,
+        "Análisis narrativo": 15.719,
+        "translation": 15.969,
+        "translator_load": 13.641,
+        "Revisión bilingüe": 61.765,
+        "composition": 0.562,
+        "audit": 0.235,
+        "publication": 0.062
+      },
+      "matches": [
+        {
+          "id": "p1-1",
+          "source": "美咲、鍵を見つけたよ。",
+          "goal": "Informar del hallazgo y dirigirse a Misaki.",
+          "ocr": "美咲、鍵を見つけたよ。",
+          "draft": "Misaki, encontré la llave.",
+          "translation": "Misaki, encontré la llave.",
+          "engine": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "verified": true,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 92,
+          "style": "dialogue"
+        },
+        {
+          "id": "p1-2",
+          "source": "Don't open the door yet!",
+          "goal": "Conservar la prohibición y su carácter temporal.",
+          "ocr": "Don't open the door yet!",
+          "draft": "¡Aún no abras la puerta!",
+          "translation": "¡Aún no abras la puerta!",
+          "engine": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "verified": true,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 96,
+          "style": "exclamation"
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "phase": "done",
+      "warnings": [
+        "r0002: Texto sobre una ilustración. Comprueba si es una onomatopeya o un elemento decorativo."
+      ],
+      "editorial_calls": [
+        {
+          "task": "scene",
+          "model": "Qwen3.5-2B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 352,
+          "output_tokens": 173,
+          "seconds": 8.938
+        },
+        {
+          "task": "review",
+          "model": "Qwen3.5-4B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 418,
+          "output_tokens": 158,
+          "seconds": 42.141
+        },
+        {
+          "task": "visual",
+          "model": "Qwen3.5-2B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": true,
+          "valid": true,
+          "input_tokens": 664,
+          "output_tokens": 44,
+          "seconds": 26.703
+        }
+      ],
+      "outside_pixels": 0,
+      "semantic": {
+        "eligible": 3,
+        "evaluated": 3,
+        "verified": 3,
+        "changed": 0
+      },
+      "editorial_exceptions": null,
+      "timings": {
+        "ocr": 3.375,
+        "Análisis narrativo": 16.453,
+        "translation": 18.578,
+        "translator_load": 14.641,
+        "Revisión bilingüe": 52.75,
+        "composition": 0.719,
+        "Supervisión visual": 33.313,
+        "audit": 35.0,
+        "publication": 0.047
+      },
+      "matches": [
+        {
+          "id": "p2-1",
+          "source": "お母さんを待とう。",
+          "goal": "Proponer que esperen juntos a la madre.",
+          "ocr": "お母さんを待とう。",
+          "draft": "Esperemos a mamá.",
+          "translation": "Esperemos a mamá.",
+          "engine": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "verified": true,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 96,
+          "style": "dialogue"
+        },
+        {
+          "id": "p2-2",
+          "source": "LAST TRAIN",
+          "goal": "Tratar el cartel como texto de la estación y recuperar el degradado.",
+          "ocr": "LAST TRAIN",
+          "draft": "Último tren",
+          "translation": "Último tren",
+          "engine": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "verified": true,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 71,
+          "style": "dialogue"
+        },
+        {
+          "id": "p2-3",
+          "source": "But the train is leaving!",
+          "goal": "Expresar urgencia sin dar la salida por terminada.",
+          "ocr": "But the train is leaving!",
+          "draft": "¡Pero el tren se va!",
+          "translation": "¡Pero el tren se va!",
+          "engine": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "verified": true,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 110,
+          "style": "exclamation"
+        }
+      ]
+    },
+    {
+      "page": 3,
+      "phase": "review",
+      "warnings": [
+        "r0001: Validación semántica pendiente · hablante.",
+        "r0002: Validación semántica pendiente · hablante."
+      ],
+      "editorial_calls": [
+        {
+          "task": "scene",
+          "model": "Qwen3.5-2B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 339,
+          "output_tokens": 139,
+          "seconds": 8.672
+        },
+        {
+          "task": "review",
+          "model": "Qwen3.5-2B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 372,
+          "output_tokens": 124,
+          "seconds": 7.906
+        },
+        {
+          "task": "review",
+          "model": "Qwen3.5-2B-Q4_K_M.gguf",
+          "backend": "vulkan",
+          "image": false,
+          "valid": true,
+          "input_tokens": 379,
+          "output_tokens": 124,
+          "seconds": 5.235
+        },
+        {
+          "task": "visual",
+          "model": "Qwen3.5-2B-Q4_K_M.gguf",
+          "backend": "cpu",
+          "image": true,
+          "valid": true,
+          "input_tokens": 718,
+          "output_tokens": 26,
+          "seconds": 43.86
+        }
+      ],
+      "outside_pixels": 0,
+      "semantic": {
+        "eligible": 2,
+        "evaluated": 2,
+        "verified": 0,
+        "changed": 0
+      },
+      "editorial_exceptions": null,
+      "timings": {
+        "ocr": 3.547,
+        "Análisis narrativo": 13.891,
+        "translation": 17.469,
+        "translator_load": 13.531,
+        "Revisión bilingüe": 18.828,
+        "composition": 0.5,
+        "Supervisión visual": 48.593,
+        "audit": 48.953,
+        "publication": 0.063
+      },
+      "matches": [
+        {
+          "id": "p3-1",
+          "source": "美咲、お母さんが来たよ！",
+          "goal": "Mantener el vocativo de la primera página. La madre ha llegado.",
+          "ocr": "美咲、お母さんが来たよ！",
+          "draft": "¡Misaki, ha llegado mamá!",
+          "translation": "¡Misaki, ha llegado mamá!",
+          "engine": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 88,
+          "style": "exclamation"
+        },
+        {
+          "id": "p3-2",
+          "source": "Now we can go home.",
+          "goal": "Resolver la espera con una acción compartida.",
+          "ocr": "Now we can go home.",
+          "draft": "Ahora podemos ir a casa.",
+          "translation": "Ahora podemos ir a casa.",
+          "engine": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 94,
+          "style": "dialogue"
+        }
+      ]
+    }
+  ]
+}

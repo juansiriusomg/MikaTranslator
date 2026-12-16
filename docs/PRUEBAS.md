@@ -1,8 +1,133 @@
 # Pruebas y resultados
 
-## Cómo repetir las pruebas
+## Repetir las pruebas editoriales en Windows
 
-Ejecuta estos comandos desde la carpeta del proyecto. Las pruebas generan y cierran sus propias obras y bases de datos temporales. Las pruebas de interfaz usan el backend `offscreen` de Qt para evitar abrir ventanas en el escritorio.
+Los resultados y sus límites están en [Evaluación editorial](EDITORIAL.md). Para reproducirlos, abre una sesión nueva de PowerShell en la raíz de *mika-editorial-final* con la [instalación completa](INSTALACION.md). Los bancos usan escenas y dibujos sintéticos. El PDF japonés requiere MS Gothic, Meiryo o Yu Gothic Medium en Windows. La prueba de visión usa Arial Bold.
+
+Ejecuta un solo banco a la vez. Los bloques comparten la variable `$salida`. Elige una nueva carpeta para cada serie y guarda el estado de Git junto a los informes. La variable `MIKA_DATA_DIR` aísla la biblioteca y Qt funciona fuera de pantalla. Al terminar, cierra esa sesión de PowerShell para que el próximo arranque use tu configuración habitual.
+
+```powershell
+$python = (Resolve-Path -LiteralPath '.\.venv\Scripts\python.exe').Path
+$salida = Join-Path (Get-Location).Path ('.data\ensayo-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+New-Item -ItemType Directory -Path $salida -ErrorAction Stop | Out-Null
+$env:MIKA_DATA_DIR = Join-Path $salida 'biblioteca'
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:OMP_NUM_THREADS = '1'
+$env:OPENBLAS_NUM_THREADS = '1'
+git rev-parse HEAD | Set-Content -Encoding utf8 "$salida\revision.txt"
+git status --short | Add-Content -Encoding utf8 "$salida\revision.txt"
+.\DIAGNOSTICO.bat -VerifyModel -InstallEditorial
+if ($LASTEXITCODE -ne 0) { throw 'Revisa la instalación editorial antes de medir.' }
+& $python -X utf8 -m unittest discover -s tests -v > "$salida\pruebas.txt" 2>&1
+$codigo = $LASTEXITCODE
+Get-Content -LiteralPath "$salida\pruebas.txt" -Tail 15
+if ($codigo -ne 0) { throw 'Consulta el registro completo en pruebas.txt.' }
+```
+
+La batería automática cubre la instalación, la interfaz, la persistencia y las rutas de recuperación. Algunas pruebas simulan respuestas de los modelos para provocar errores concretos. Los bancos siguientes ejecutan inferencias reales cuando se indica.
+
+### Dirección narrativa, edición y visión
+
+```powershell
+& $python -X utf8 -m tests.quality_scene_model "$salida\anterior.json" --legacy
+& $python -X utf8 -m tests.quality_scene_model "$salida\texto-2b.json" --size 2B
+& $python -X utf8 -m tests.quality_scene_model "$salida\texto-4b.json" --size 4B
+& $python -X utf8 -m tests.quality_scene_model "$salida\vision-2b.json" --size 2B --vision
+& $python -X utf8 -m tests.quality_scene_model "$salida\vision-4b.json" --size 4B --vision
+& $python -X utf8 -m tests.quality_narrative "$salida\escenas" --director 2B --editor 4B
+& $python -X utf8 -m tests.quality_references "$salida\referencias" --editor auto
+```
+
+El [control inicial](../tests/quality_scene_model.py) presenta cinco borradores. En `--legacy` se puntúa si el revisor anterior cambió o conservó cada uno. El control de texto de Qwen puntúa la categoría del error. Son tareas distintas. La prueba visual intercambia el color de dos camisetas y exige identificar el número y el saludo del globo que corresponde a la persona de rojo. Comprueba los dos valores de `examples[].pass` y las llamadas con `image` y `valid` activos. El instalador completo incluye un proyector por modelo.
+
+El [banco narrativo](../tests/quality_narrative.py) compara 17 intervenciones en cuatro conversaciones japonesas. Guarda por separado los cinco controles bilingües en `controles.json`.
+
+| Variante | Entrada y etapa evaluada | Archivos cuyos segundos se suman para el coste de la variante |
+| --- | --- | --- |
+| A | PLaMo sin turnos vecinos | `A.json` |
+| B | PLaMo con contexto local y traducciones previas admitidas | `B.json` |
+| C | Análisis de escena y PLaMo con pistas y originales vecinos | `director.json` y `C.json` |
+| D | Revisión bilingüe de B | `B.json` y `D.json` |
+| E | Revisión bilingüe de C | `director.json`, `C.json` y `E.json` |
+
+`summary.json` cuenta coincidencias léxicas. `sentido.json` aplica nueve controles sobre referencias, concordancia, intención y continuidad. Son reglas de prueba que pueden rechazar paráfrasis válidas o aceptar errores. Contrasta cada turno con los anteriores y examina los cambios en `semantic_review`. El banco aísla el lenguaje y excluye OCR, composición y exportación.
+
+Para reanudar una medición interrumpida repite el comando sin cambiar código, modelos ni parámetros. El banco reutiliza etapas guardadas si coincide la huella que comprueba. `--score-only` recalcula únicamente `sentido.json` cuando ya existen A–E. Para comparar solo al director alternativo utiliza otra carpeta con `--director 4B --director-only`.
+
+El [control de referencias](../tests/quality_references.py) parte de once borradores preparados. En dos conversaciones se ha cambiado la persona gramatical de cuatro respuestas. Otras dos prueban el destinatario explícito y un topónimo común con lectura en kana. El informe de dirección y `proposals.json` permiten comprobar qué filas recibieron una hipótesis alternativa. Examina también el voto, la cita y `verified` de cada decisión. Una propuesta por sí sola no demuestra que la corrección se haya aplicado. El control omite el OCR y la primera traducción para aislar al director, la generación de alternativas con PLaMo y la revisión.
+
+Para comprobar si el revisor prefiere la primera opción por su posición, repite solo la comparación de las propuestas de PLaMo ya guardadas. El modo de repetición exige la misma conversación de prueba y solo evalúa las líneas que habían recibido una hipótesis explícita. Compara el contenido elegido en ambos ensayos. La misma frase cambia de letra al invertir el orden. En el flujo normal, una corrección basada en un referente explícito requiere que `comparison` y `reverse_comparison` elijan el mismo texto y citen el original. Una discrepancia queda registrada como `order_disagreement`.
+
+```powershell
+& $python -X utf8 -m tests.quality_references "$salida\voto" --editor 4B --replay "$salida\referencias"
+& $python -X utf8 -m tests.quality_references "$salida\inverso" --editor 4B --replay "$salida\referencias" --reverse
+```
+
+### Rotulación y supervisión
+
+```powershell
+git archive --format=zip --output="$salida\base.zip" bdadc08 app assets/fonts
+Expand-Archive -LiteralPath "$salida\base.zip" -DestinationPath "$salida\base"
+& $python -X utf8 -m tests.quality_balloon_layout "$salida\antes" --engine-root "$salida\base"
+& $python -X utf8 -m tests.quality_balloon_layout "$salida\despues" --against "$salida\antes"
+& $python -X utf8 -m tests.quality_supervision --ocr --artifacts "$salida\supervision"
+```
+
+`despues\comparison.json` compara los mismos dibujos, máscaras y textos. Lee la cobertura junto al tamaño mínimo y mediano, integridad, desbordamientos, colisiones, símbolos y píxeles protegidos. Las láminas permiten examinar el centrado y los cortes de palabras. En `supervision\metrics.json` distingue defectos clasificados, acción elegida, mejora medida, casos omitidos y falsos positivos en controles sanos. `--ocr` añade dos controles locales con RapidOCR. Consulta [Composición y máscaras](COMPOSICION_EDITORIAL.md), [Estilos y OCR artístico](ESTILO_EDITORIAL.md) y [Supervisión visual](SUPERVISION_VISUAL.md) para las pruebas opcionales y los criterios.
+
+### Recorrido de principio a fin
+
+El [recorrido editorial](../tests/quality_editorial_workflow.py) genera *La última salida*, con seis diálogos y un cartel en tres páginas. Para comparar con producción, sustituye la ruta de ejemplo por una copia independiente de `bdadc08` con sus propios motores en `.runtime` y pesos en `models`. El archivo ZIP del ensayo de rotulación solo contiene código y fuentes. Si preparas una copia limpia de esa revisión, las opciones de su instalador son `.\INSTALAR.bat -InstallJapaneseTranslator -InstallComicTextDetector -InstallLama`. Ejecuta las mediciones desde la rama editorial.
+
+```powershell
+$referencia = 'C:\Ruta\mika-production\Mika Translator'
+git -C $referencia rev-parse HEAD
+git -C $referencia status --short
+& $python -X utf8 -m tests.quality_editorial_workflow "$salida\referencia" --checkout $referencia --backend auto
+if ($LASTEXITCODE -ne 0) { throw 'La referencia quedó incompleta.' }
+& $python -X utf8 -m tests.quality_editorial_workflow "$salida\editorial" --against "$salida\referencia" --backend auto
+if ($LASTEXITCODE -ne 0) { throw 'La comparación quedó incompleta.' }
+$informe = Get-Content -LiteralPath "$salida\editorial\informe.json" -Raw -Encoding utf8 | ConvertFrom-Json
+$informe.summary | ConvertTo-Json -Depth 4
+$informe.paused, $informe.resumed | Format-Table
+```
+
+Para medir únicamente la nueva rama, ejecuta el segundo comando de Python sin `--against` ni su ruta. Para generar solo la entrada usa `--prepare-only` en otro directorio. Cada ejecución exige un destino inexistente bajo `.data`, utiliza su propia carpeta `library` y registra la revisión y la huella del código. Los modos admitidos son `auto`, `cpu` y `vulkan`. Mantén el mismo modo y comprueba el motor efectivo en los registros.
+
+El banco exige al menos 4800 MiB de RAM disponible al iniciar y reanudar el trabajador. Limita a 720 segundos cada una de esas dos ejecuciones y se detiene ante presión sostenida de memoria. Conserva los registros parciales si se interrumpe. Una medición completa contiene `informe.json` y las dos exportaciones. `--against` comprueba las huellas del PDF y de las anotaciones antes de generar `comparacion.json` y las tres láminas PNG.
+
+- **Integridad.** Comprueba `input_identical`, `first_image_preserved`, las tres páginas de cada salida y `exports.cbz.exact_pages`. El trabajador se pausa después de publicar la primera página y continúa tras reabrir SQLite.
+- **Cobertura.** Cada anotación se empareja una sola vez con una detección con IoU de al menos 0,50. `cer` mide errores sobre caracteres alfanuméricos normalizados. Distingue texto generado, compuesto, verificado por el editor y conservado. Los recuperados ya cuentan entre los colocados. Examina `extra_regions`, `outside_pixels` y las advertencias aunque todos los objetivos estén cubiertos.
+- **Fidelidad.** Contrasta `results[].matches` con `goal` y `example_es` de las anotaciones. Revisa los cambios entre borrador y resultado, los dictámenes y los recortes. Una aprobación automática puede equivocarse.
+- **Recursos.** `paused` y `resumed` registran segundos, pico RSS muestreado del banco y sus hijos y memoria disponible del equipo antes, durante y después. La VRAM puede aparecer sin datos. `total_seconds` incluye preparar la entrada y exportar. No sumes los picos de memoria entre etapas.
+
+### Comparación adicional de composición y fondos
+
+Con las dos instalaciones anteriores preparadas, también puedes aislar la limpieza y la colocación con [veinte imágenes anotadas](../tests/composition_fixtures.py). Los ensayos reciben las regiones y las traducciones preparadas. Una ejecución por caso mide integridad y produce ejemplos. Para estimar tiempos con más precisión conviene repetir la medición.
+
+```powershell
+foreach ($serie in @('primary', 'holdout')) {
+    & $python -X utf8 -m tests.quality_composition synthetic --engine-root $referencia --suite $serie --automatic-repair --repetitions 1 --examples "$salida\antes-$serie" --output "$salida\antes-$serie.json"
+    & $python -X utf8 -m tests.quality_composition synthetic --suite $serie --automatic-repair --repetitions 1 --examples "$salida\despues-$serie" --output "$salida\despues-$serie.json"
+}
+```
+
+Comprueba que cada pareja de resultados tenga idéntico `fixture_sha256`. Contrasta `composed_regions` con `expected_regions`. Examina los píxeles modificados fuera del área autorizada y en líneas protegidas, además del error sobre la tinta antes de rotular. La mera colocación de un texto no demuestra una reconstrucción limpia.
+
+### Repetir el control de recuperación sobre las páginas publicadas
+
+Con la comparación terminada, ejecuta el [ensayo de recuperación](../tests/quality_editorial_recovery.py) para validar la rotulación y la supervisión en el mismo proceso durante 24 ciclos.
+
+```powershell
+& $python -X utf8 -m tests.quality_editorial_recovery "$salida\editorial" "$salida\recuperacion" --cycles 24
+if ($LASTEXITCODE -ne 0) { throw 'Consulta las diferencias en recovery.json.' }
+```
+
+El ensayo abre SQLite en modo de solo lectura y vuelve a componer las tres páginas con las traducciones guardadas. Lee el escaneo incluido en el PDF para mantener la compresión de la prueba. Recorta un tercio de la primera frase en una copia, altera 144 píxeles externos en la segunda página y deja la tercera intacta. Compara el resultado con las páginas publicadas y guarda las imágenes del primer ciclo. Mide el RSS del proceso al terminar cada página. Son 72 composiciones de tres originales, sin volver a ejecutar la traducción ni la revisión lingüística.
+
+## Pruebas históricas de las versiones anteriores
+
+Las cifras siguientes corresponden a las revisiones y configuraciones indicadas en cada apartado. Algunos comandos requieren motores opcionales y muestras locales de esas versiones.
 
 ```powershell
 .\DIAGNOSTICO.bat -VerifyModel

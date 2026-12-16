@@ -1,0 +1,94 @@
+{
+  "seconds": 51.31,
+  "passes": 72,
+  "verified": 72,
+  "rss_peak_mib": 91.6,
+  "rss_last_mib": 87.9,
+  "input_identical": true,
+  "by_page": [
+    {
+      "page": 1,
+      "valid": 24,
+      "changed": 24,
+      "pending": 0
+    },
+    {
+      "page": 2,
+      "valid": 24,
+      "changed": 24,
+      "pending": 0
+    },
+    {
+      "page": 3,
+      "valid": 24,
+      "changed": 0,
+      "pending": 0
+    }
+  ],
+  "first_cycle": [
+    {
+      "cycle": 1,
+      "page": 1,
+      "reference_identical": true,
+      "changed": true,
+      "signals": [
+        "outside",
+        "truncated"
+      ],
+      "attempts": [
+        {
+          "region_id": null,
+          "method": "restore_original",
+          "result": "accepted"
+        },
+        {
+          "region_id": "r0001",
+          "method": "isolated_reflow",
+          "causes": [
+            "truncated"
+          ],
+          "result": "accepted"
+        }
+      ],
+      "restored_pixels": 307,
+      "difference": null,
+      "pending": [],
+      "valid": true,
+      "rss_mib": 85.2
+    },
+    {
+      "cycle": 1,
+      "page": 2,
+      "reference_identical": true,
+      "changed": true,
+      "signals": [
+        "outside"
+      ],
+      "attempts": [
+        {
+          "region_id": null,
+          "method": "restore_original",
+          "result": "accepted"
+        }
+      ],
+      "restored_pixels": 144,
+      "difference": null,
+      "pending": [],
+      "valid": true,
+      "rss_mib": 86.3
+    },
+    {
+      "cycle": 1,
+      "page": 3,
+      "reference_identical": true,
+      "changed": false,
+      "signals": [],
+      "attempts": [],
+      "restored_pixels": 0,
+      "difference": null,
+      "pending": [],
+      "valid": true,
+      "rss_mib": 87.2
+    }
+  ]
+}

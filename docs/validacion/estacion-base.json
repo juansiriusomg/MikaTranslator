@@ -1,0 +1,289 @@
+{
+  "input_sha256": "d018d233c9cdb07c8d0dbd5a431170d3d9031bedc47b716b23bf1cce87aa2355",
+  "annotation_sha256": "d5f0af84dfa4d458d4efaad5094228c13a2301aefed7da370614a642875f08f8",
+  "checkout_commit": "bdadc08d4504416ffbaaa6959953447edc77069c",
+  "app_sha256": "b44f3ab30e3e6e80dee4a7b80be11a8d6b0a80620fb7a68a9c3c95fa53d8c35c",
+  "summary": {
+    "outside_pixels": 23663,
+    "pages_pending_review": 3,
+    "warnings": 53,
+    "extra_regions": 27,
+    "dialogue": {
+      "detected": 6,
+      "translation": 6,
+      "composed": 6,
+      "verified": 0,
+      "preserved": 0,
+      "recovered": 6,
+      "total": 6,
+      "cer": 0.0
+    },
+    "sign": {
+      "detected": 1,
+      "translation": 1,
+      "composed": 1,
+      "verified": 0,
+      "preserved": 0,
+      "recovered": 1,
+      "total": 1,
+      "cer": 0.0
+    }
+  },
+  "paused": {
+    "seconds": 58.56,
+    "ram_before_mib": 7660,
+    "ram_min_mib": 5181,
+    "rss_peak_mib": 2428,
+    "ram_after_mib": 7604,
+    "vram_before_mib": 2595,
+    "vram_min_mib": 1227,
+    "vram_after_mib": 2562,
+    "local_connection_samples": 30,
+    "status": "paused"
+  },
+  "resumed": {
+    "seconds": 75.8,
+    "ram_before_mib": 7585,
+    "ram_min_mib": 5378,
+    "rss_peak_mib": 2247,
+    "ram_after_mib": 7623,
+    "vram_before_mib": 2562,
+    "vram_min_mib": 1266,
+    "vram_after_mib": 2709,
+    "local_connection_samples": 40,
+    "status": "review"
+  },
+  "total_seconds": 136.407,
+  "exports": {
+    "pdf": {
+      "sha256": "f364fd66721be2d6a55876471f37632e7b70afa05e72e06036515a2f8a88bdff",
+      "pages": 3,
+      "bytes": 638218
+    },
+    "cbz": {
+      "sha256": "280d3283423017764ea0c62211454d10d75f4132649a2b6c68a41491639050b6",
+      "pages": 3,
+      "bytes": 776847,
+      "exact_pages": true
+    }
+  },
+  "export_seconds": 0.165,
+  "input_identical": true,
+  "first_image_preserved": true,
+  "extra_preserved": 0,
+  "extra_translations": 23,
+  "pages": [
+    {
+      "page": 1,
+      "phase": "review",
+      "warnings": [
+        "r0003: OCR con confianza baja.",
+        "r0003: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0004: OCR con confianza baja.",
+        "r0004: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0005: OCR con confianza baja.",
+        "r0005: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0006: OCR con confianza baja.",
+        "r0006: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0007: OCR con confianza baja.",
+        "r0007: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0008: OCR con confianza baja.",
+        "r0008: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0009: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0010: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0011: Texto ilegible o sin reconocer.",
+        "r0011: Idioma sin determinar.",
+        "r0011: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0011: traducción pendiente."
+      ],
+      "timings": {
+        "ocr": 7.25,
+        "translation": 48.828,
+        "translator_load": 23.907,
+        "composition": 0.547,
+        "audit": 0.109,
+        "publication": 0.063
+      },
+      "editorial_calls": null,
+      "outside_pixels": 8249,
+      "matches": [
+        {
+          "id": "p1-1",
+          "source": "美咲、鍵を見つけたよ。",
+          "goal": "Informar del hallazgo y dirigirse a Misaki.",
+          "ocr": "美咲、鍵を見つけたよ。",
+          "draft": "Misaki, he encontrado la llave.",
+          "translation": "Misaki, he encontrado la llave.",
+          "engine": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 83,
+          "style": null
+        },
+        {
+          "id": "p1-2",
+          "source": "Don't open the door yet!",
+          "goal": "Conservar la prohibición y su carácter temporal.",
+          "ocr": "Don't open the door yet!",
+          "draft": "¡Aún no abras la puerta!",
+          "translation": "¡Aún no abras la puerta!",
+          "engine": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 95,
+          "style": null
+        }
+      ]
+    },
+    {
+      "page": 2,
+      "phase": "review",
+      "warnings": [
+        "r0002: Idioma sin determinar.",
+        "r0002: Texto sobre una ilustración. Comprueba si es una onomatopeya o un elemento decorativo.",
+        "r0004: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0005: OCR con confianza baja.",
+        "r0005: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0006: OCR con confianza baja.",
+        "r0006: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0007: OCR con confianza baja.",
+        "r0007: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0008: OCR con confianza baja.",
+        "r0008: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0009: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0010: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0011: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0012: Texto ilegible o sin reconocer.",
+        "r0012: Idioma sin determinar.",
+        "r0012: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0012: traducción pendiente."
+      ],
+      "timings": {
+        "ocr": 3.187,
+        "translation": 40.219,
+        "translator_load": 17.39,
+        "composition": 1.25,
+        "audit": 0.172,
+        "publication": 0.125
+      },
+      "editorial_calls": null,
+      "outside_pixels": 8343,
+      "matches": [
+        {
+          "id": "p2-1",
+          "source": "お母さんを待とう。",
+          "goal": "Proponer que esperen juntos a la madre.",
+          "ocr": "お母さんを待とう。",
+          "draft": "Esperemos a mamá.",
+          "translation": "Esperemos a mamá.",
+          "engine": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 95,
+          "style": null
+        },
+        {
+          "id": "p2-2",
+          "source": "LAST TRAIN",
+          "goal": "Tratar el cartel como texto de la estación y recuperar el degradado.",
+          "ocr": "LAST TRAIN",
+          "draft": "Último tren",
+          "translation": "Último tren",
+          "engine": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 71,
+          "style": null
+        },
+        {
+          "id": "p2-3",
+          "source": "But the train is leaving!",
+          "goal": "Expresar urgencia sin dar la salida por terminada.",
+          "ocr": "But the train is leaving!",
+          "draft": "¡Pero el tren se va!",
+          "translation": "¡Pero el tren se va!",
+          "engine": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 110,
+          "style": null
+        }
+      ]
+    },
+    {
+      "page": 3,
+      "phase": "review",
+      "warnings": [
+        "r0003: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0004: Texto ilegible o sin reconocer.",
+        "r0004: Idioma sin determinar.",
+        "r0004: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0005: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0006: OCR con confianza baja.",
+        "r0006: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0007: OCR con confianza baja.",
+        "r0007: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0008: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0009: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0010: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0011: Texto ilegible o sin reconocer.",
+        "r0011: Idioma sin determinar.",
+        "r0011: Tipo de texto sin confirmar. Comprueba si es un cartel, una onomatopeya u otro elemento.",
+        "r0004: traducción pendiente.",
+        "r0011: traducción pendiente."
+      ],
+      "timings": {
+        "ocr": 3.609,
+        "translation": 31.282,
+        "translator_load": 13.312,
+        "composition": 0.703,
+        "audit": 0.125,
+        "publication": 0.062
+      },
+      "editorial_calls": null,
+      "outside_pixels": 7071,
+      "matches": [
+        {
+          "id": "p3-1",
+          "source": "美咲、お母さんが来たよ！",
+          "goal": "Mantener el vocativo de la primera página. La madre ha llegado.",
+          "ocr": "美咲、お母さんが来たよ！",
+          "draft": "¡Misaki, ha llegado mamá!",
+          "translation": "¡Misaki, ha llegado mamá!",
+          "engine": "plamo-3-translate-2b-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 87,
+          "style": null
+        },
+        {
+          "id": "p3-2",
+          "source": "Now we can go home.",
+          "goal": "Resolver la espera con una acción compartida.",
+          "ocr": "Now we can go home.",
+          "draft": "Ahora podemos ir a casa.",
+          "translation": "Ahora podemos ir a casa.",
+          "engine": "Hy-MT3-1.8B-Q4_K_M.gguf",
+          "verified": false,
+          "composed": true,
+          "preserved": false,
+          "recovered": true,
+          "font_px": 92,
+          "style": null
+        }
+      ]
+    }
+  ]
+}

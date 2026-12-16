@@ -1,5 +1,13 @@
 # Avance del proyecto
 
+## Rama editorial del 12 al 16 de diciembre de 2026
+
+- El punto de partida de `mika-editorial-final` es `bdadc08`. Se conservaron el historial, la base de datos y las opciones de producción. La copia editorial usa otra biblioteca y su propia instalación.
+- Se verificaron las sesiones locales de Qwen3.5, PLaMo y Hy-MT3. El director trabaja por conversación y el revisor contrasta también las traducciones sin avisos. Las consultas por imagen son selectivas. Se verificaron los proyectores de 2B y 4B y se elevó el margen de memoria tras una interrupción real en el banco integral.
+- Se corrigieron errores de lectura de furigana, concordancia, procesamiento de sujetos omitidos y conservación de texto. Las correcciones necesitan evidencia del original y los cambios manuales tienen prioridad.
+- Se añadieron fuentes con licencia, seguimiento de la escala de cada viñeta, distribución por máscaras de tinta y protección de símbolos. La auditoría conserva el mejor resultado conocido, confirma los reintentos de OCR y guarda respuestas visuales completas antes de una pausa.
+- Se compararon escenas, composiciones y recuperaciones sobre material de prueba. El [informe editorial](docs/EDITORIAL.md) recoge resultados, excepciones y límites. El [procedimiento de pruebas](docs/PRUEBAS.md) permite repetirlos. Las cifras de las secciones históricas siguientes corresponden a versiones anteriores.
+
 ## 8 de diciembre de 2026
 
 - Se diagnosticó Windows 10 IoT Enterprise LTSC x64, Ryzen 5 3400G, GTX 1650 de 4 GiB y 16 GiB de RAM. Python del sistema era de 32 bits. El intérprete x64 y sus dependencias viven en el directorio del proyecto.

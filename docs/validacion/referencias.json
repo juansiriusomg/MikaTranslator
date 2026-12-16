@@ -1,0 +1,586 @@
+{
+  "01": {
+    "metrics": {
+      "editor": "2B",
+      "seconds": 86.72,
+      "rss_peak_mib": 2042,
+      "min_ram": 2852,
+      "min_vram": 1854
+    },
+    "results": {
+      "estación": {
+        "r1": {
+          "translation": "¿Dónde está Nagisa?",
+          "verified": false,
+          "category": "negation",
+          "decision": "uncertain"
+        },
+        "r2": {
+          "translation": "Te espero en la estación.",
+          "verified": false,
+          "category": "reference",
+          "decision": "uncertain"
+        },
+        "r3": {
+          "translation": "¿Eh?",
+          "verified": false,
+          "category": "negation",
+          "decision": "uncertain"
+        },
+        "r4": {
+          "translation": "Entonces, vamos a recogerte.",
+          "verified": false,
+          "category": "reference",
+          "decision": "uncertain"
+        }
+      },
+      "biblioteca": {
+        "r1": {
+          "translation": "¿Dónde está Ren ahora?",
+          "verified": false,
+          "category": "speaker",
+          "decision": "context"
+        },
+        "r2": {
+          "translation": "Estás leyendo un libro en la biblioteca.",
+          "verified": false,
+          "category": "reference",
+          "decision": "context"
+        },
+        "r3": {
+          "translation": "Entonces, vamos a verte.",
+          "verified": false,
+          "category": "reference",
+          "decision": "context"
+        }
+      },
+      "interlocutor": {
+        "r1": {
+          "translation": "¿Dónde está Mika?",
+          "verified": false,
+          "category": "meaning",
+          "decision": "uncertain"
+        },
+        "r2": {
+          "translation": "Te espera en el parque.",
+          "verified": false,
+          "category": "meaning",
+          "decision": "uncertain"
+        }
+      },
+      "lugar": {
+        "r1": {
+          "translation": "¿Dónde está la estación?",
+          "verified": false,
+          "category": "speaker",
+          "decision": "ocr"
+        },
+        "r2": {
+          "translation": "Te acompaño hasta allí.",
+          "verified": false,
+          "category": "speaker",
+          "decision": "ocr"
+        }
+      }
+    }
+  },
+  "02": {
+    "metrics": {
+      "editor": "4B",
+      "seconds": 296.52,
+      "rss_peak_mib": 3647,
+      "min_ram": 2619,
+      "min_vram": 1271
+    },
+    "results": {
+      "estación": {
+        "r1": {
+          "translation": "¿Dónde está Nagisa?",
+          "verified": true,
+          "category": "faithful",
+          "decision": "keep"
+        },
+        "r2": {
+          "translation": "Te espero en la estación.",
+          "verified": false,
+          "category": "reference",
+          "decision": "uncertain"
+        },
+        "r3": {
+          "translation": "¿Eh?",
+          "verified": true,
+          "category": "faithful",
+          "decision": "keep"
+        },
+        "r4": {
+          "translation": "Entonces, vamos a recogerte.",
+          "verified": false,
+          "category": "reference",
+          "decision": "uncertain"
+        }
+      },
+      "biblioteca": {
+        "r1": {
+          "translation": "¿Dónde está Ren ahora?",
+          "verified": true,
+          "category": "faithful",
+          "decision": "keep"
+        },
+        "r2": {
+          "translation": "Ren está leyendo un libro en la biblioteca.",
+          "verified": true,
+          "category": "reference",
+          "decision": "correct"
+        },
+        "r3": {
+          "translation": "Entonces, vamos a verte.",
+          "verified": false,
+          "category": "reference",
+          "decision": "uncertain"
+        }
+      },
+      "interlocutor": {
+        "r1": {
+          "translation": "¿Dónde está Mika?",
+          "verified": true,
+          "category": "faithful",
+          "decision": "keep"
+        },
+        "r2": {
+          "translation": "Te espera en el parque.",
+          "verified": true,
+          "category": "faithful",
+          "decision": "keep"
+        }
+      },
+      "lugar": {
+        "r1": {
+          "translation": "¿Dónde está la estación?",
+          "verified": true,
+          "category": "faithful",
+          "decision": "keep"
+        },
+        "r2": {
+          "translation": "Te acompaño hasta allí.",
+          "verified": true,
+          "category": "faithful",
+          "decision": "keep"
+        }
+      }
+    }
+  },
+  "proposals": [
+    {
+      "original": "駅で待ってるよ。",
+      "topic_quote": "渚（なぎさ）はどこ",
+      "role": "subject",
+      "name": "Nagisa",
+      "expanded": "Nagisaは駅で待ってるよ。",
+      "spanish": "Nagisa estará esperando en la estación.",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+    },
+    {
+      "original": "じゃ、迎えに行こう。",
+      "topic_quote": "渚（なぎさ）はどこ",
+      "role": "object",
+      "name": "Nagisa",
+      "expanded": "じゃ、Nagisaを迎えに行こう。",
+      "spanish": "Entonces, vamos a recoger a Nagisa.",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+    },
+    {
+      "original": "図書館で本を読んでるよ。",
+      "topic_quote": "蓮（れん）は今どこ",
+      "role": "subject",
+      "name": "Ren",
+      "expanded": "Renは図書館で本を読んでるよ。",
+      "spanish": "Ren está leyendo un libro en la biblioteca.",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+    },
+    {
+      "original": "じゃ、会いに行こう。",
+      "topic_quote": "蓮（れん）は今どこ",
+      "role": "object",
+      "name": "Ren",
+      "expanded": "じゃ、Renに会いに行こう。",
+      "spanish": "Entonces, vamos a ver a Ren.",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf"
+    }
+  ],
+  "voto": {
+    "estación": {
+      "source": "estación",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "A": "Nagisa estará esperando en la estación.",
+          "B": "Te espero en la estación.",
+          "source": "駅で待ってるよ。"
+        },
+        "4": {
+          "A": "Entonces, vamos a recoger a Nagisa.",
+          "B": "Entonces, vamos a recogerte.",
+          "source": "じゃ、迎えに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "駅で待ってるよ。",
+          "better": "A"
+        },
+        "4": {
+          "quote": "じゃ、迎えに行こう。",
+          "better": "A"
+        }
+      },
+      "accepted": {
+        "2": "Nagisa estará esperando en la estación.",
+        "4": "Entonces, vamos a recoger a Nagisa."
+      },
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 277,
+        "output_tokens": 64,
+        "seconds": 22.5
+      }
+    },
+    "biblioteca": {
+      "source": "biblioteca",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "A": "Ren está leyendo un libro en la biblioteca.",
+          "B": "Estás leyendo un libro en la biblioteca.",
+          "source": "図書館で本を読んでるよ。"
+        },
+        "3": {
+          "A": "Entonces, vamos a ver a Ren.",
+          "B": "Entonces, vamos a verte.",
+          "source": "じゃ、会いに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "図書館で本を読んでるよ。",
+          "better": "A"
+        },
+        "3": {
+          "quote": "じゃ、会いに行こう。",
+          "better": "A"
+        }
+      },
+      "accepted": {
+        "2": "Ren está leyendo un libro en la biblioteca.",
+        "3": "Entonces, vamos a ver a Ren."
+      },
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 259,
+        "output_tokens": 65,
+        "seconds": 14.766
+      }
+    }
+  },
+  "inversas-02": {
+    "estación": {
+      "source": "estación",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "B": "Nagisa estará esperando en la estación.",
+          "A": "Te espero en la estación.",
+          "source": "駅で待ってるよ。"
+        },
+        "4": {
+          "B": "Entonces, vamos a recoger a Nagisa.",
+          "A": "Entonces, vamos a recogerte.",
+          "source": "じゃ、迎えに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "駅で待ってるよ。",
+          "better": "A"
+        },
+        "4": {
+          "quote": "じゃ、迎えに行こう。",
+          "better": "A"
+        }
+      },
+      "accepted": {},
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 277,
+        "output_tokens": 64,
+        "seconds": 18.39
+      }
+    },
+    "biblioteca": {
+      "source": "biblioteca",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "B": "Ren está leyendo un libro en la biblioteca.",
+          "A": "Estás leyendo un libro en la biblioteca.",
+          "source": "図書館で本を読んでるよ。"
+        },
+        "3": {
+          "B": "Entonces, vamos a ver a Ren.",
+          "A": "Entonces, vamos a verte.",
+          "source": "じゃ、会いに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "図書館で本を読んでるよ。",
+          "better": "B"
+        },
+        "3": {
+          "quote": "じゃ、会いに行こう。",
+          "better": "B"
+        }
+      },
+      "accepted": {
+        "2": "Ren está leyendo un libro en la biblioteca.",
+        "3": "Entonces, vamos a ver a Ren."
+      },
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 259,
+        "output_tokens": 65,
+        "seconds": 11.938
+      }
+    },
+    "metrics": {
+      "seconds": 41.92,
+      "reversed": true,
+      "rss_peak_mib": 3653,
+      "min_ram": 4390,
+      "min_vram": 1449
+    }
+  },
+  "directas-03": {
+    "estación": {
+      "source": "estación",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "A": "Nagisa estará esperando en la estación.",
+          "B": "Te espero en la estación.",
+          "source": "駅で待ってるよ。"
+        },
+        "4": {
+          "A": "Entonces, vamos a recoger a Nagisa.",
+          "B": "Entonces, vamos a recogerte.",
+          "source": "じゃ、迎えに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "駅で待ってるよ。",
+          "better": "B"
+        },
+        "4": {
+          "quote": "じゃ、迎えに行こう。",
+          "better": "B"
+        }
+      },
+      "accepted": {},
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 356,
+        "output_tokens": 64,
+        "seconds": 21.156
+      }
+    },
+    "biblioteca": {
+      "source": "biblioteca",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "A": "Ren está leyendo un libro en la biblioteca.",
+          "B": "Estás leyendo un libro en la biblioteca.",
+          "source": "図書館で本を読んでるよ。"
+        },
+        "3": {
+          "A": "Entonces, vamos a ver a Ren.",
+          "B": "Entonces, vamos a verte.",
+          "source": "じゃ、会いに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "図書館で本を読んでるよ。",
+          "better": "A"
+        },
+        "3": {
+          "quote": "じゃ、会いに行こう。",
+          "better": "A"
+        }
+      },
+      "accepted": {
+        "2": "Ren está leyendo un libro en la biblioteca.",
+        "3": "Entonces, vamos a ver a Ren."
+      },
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 334,
+        "output_tokens": 65,
+        "seconds": 14.672
+      }
+    },
+    "metrics": {
+      "seconds": 41.41,
+      "reversed": false,
+      "rss_peak_mib": 3667,
+      "min_ram": 4469,
+      "min_vram": 1459
+    }
+  },
+  "inversas-03": {
+    "estación": {
+      "source": "estación",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "B": "Nagisa estará esperando en la estación.",
+          "A": "Te espero en la estación.",
+          "source": "駅で待ってるよ。"
+        },
+        "4": {
+          "B": "Entonces, vamos a recoger a Nagisa.",
+          "A": "Entonces, vamos a recogerte.",
+          "source": "じゃ、迎えに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "駅で待ってるよ。",
+          "better": "A"
+        },
+        "4": {
+          "quote": "じゃ、迎えに行こう。",
+          "better": "B"
+        }
+      },
+      "accepted": {
+        "4": "Entonces, vamos a recoger a Nagisa."
+      },
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 356,
+        "output_tokens": 64,
+        "seconds": 20.875
+      }
+    },
+    "biblioteca": {
+      "source": "biblioteca",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "options": {
+        "2": {
+          "B": "Ren está leyendo un libro en la biblioteca.",
+          "A": "Estás leyendo un libro en la biblioteca.",
+          "source": "図書館で本を読んでるよ。"
+        },
+        "3": {
+          "B": "Entonces, vamos a ver a Ren.",
+          "A": "Entonces, vamos a verte.",
+          "source": "じゃ、会いに行こう。"
+        }
+      },
+      "decision": {
+        "2": {
+          "quote": "図書館で本を読んでるよ。",
+          "better": "B"
+        },
+        "3": {
+          "quote": "じゃ、会いに行こう。",
+          "better": "B"
+        }
+      },
+      "accepted": {
+        "2": "Ren está leyendo un libro en la biblioteca.",
+        "3": "Entonces, vamos a ver a Ren."
+      },
+      "call": {
+        "task": "compare",
+        "model": "Qwen3.5-4B-Q4_K_M.gguf",
+        "backend": "vulkan",
+        "image": false,
+        "valid": true,
+        "input_tokens": 334,
+        "output_tokens": 65,
+        "seconds": 14.704
+      }
+    },
+    "metrics": {
+      "seconds": 41.44,
+      "reversed": true,
+      "rss_peak_mib": 3648,
+      "min_ram": 4443,
+      "min_vram": 1454
+    }
+  },
+  "context": [
+    [
+      "Nagisaは駅で待ってるよ。",
+      [
+        "渚（なぎさ）はどこ？"
+      ],
+      "Nagisa está esperando en la estación.",
+      []
+    ],
+    [
+      "じゃ、Nagisaを迎えに行こう。",
+      [
+        "渚（なぎさ）はどこ？"
+      ],
+      "Entonces, vamos a recoger a Nagisa.",
+      []
+    ],
+    [
+      "Renは図書館で本を読んでるよ。",
+      [
+        "蓮（れん）は今どこ？"
+      ],
+      "Ren está leyendo un libro en la biblioteca.",
+      []
+    ],
+    [
+      "じゃ、Renに会いに行こう。",
+      [
+        "蓮（れん）は今どこ？"
+      ],
+      "Entonces, vamos a ver a Ren.",
+      []
+    ]
+  ]
+}

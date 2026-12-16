@@ -1,0 +1,660 @@
+{
+  "escenas-03": {
+    "director": {
+      "inputs": "ef8b41aa934d4aee20e6dfa5e69b81e5944f6397abe8b0cc8352a831d5b1c883",
+      "model": "Qwen3.5-2B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 41.06,
+      "rss_peak_mib": 2030,
+      "min_ram": 6165,
+      "min_vram": 1457
+    },
+    "A": {
+      "inputs": "ef8b41aa934d4aee20e6dfa5e69b81e5944f6397abe8b0cc8352a831d5b1c883",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 24.11,
+      "rss_peak_mib": 2115,
+      "min_ram": 5945,
+      "min_vram": 1421,
+      "lexical": 16,
+      "discourse": 5,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Dallo a Misaki.",
+          "pass": false
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no lo pierdas, ¿vale?",
+          "pass": false
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …No abres bajo ningún concepto esa caja.",
+          "pass": false
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Quítate de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerlo.",
+          "pass": true
+        }
+      ],
+      "translations": [
+        [
+          "Esta es la llave del almacén.",
+          "Dallo a Misaki.",
+          "¿A ella?",
+          "Sí, no lo pierdas, ¿vale?"
+        ],
+        [
+          "Mañana…",
+          "…No abres bajo ningún concepto esa caja.",
+          "¿Por qué?",
+          "Porque aún no ha llegado."
+        ],
+        [
+          "Ya he esperado dos horas.",
+          "Como era de esperar, eres puntual.",
+          "Lo siento, el tren se retrasó.",
+          "Basta con las excusas.",
+          "¡Quítate de aquí!"
+        ],
+        [
+          "¿Dónde está Nagisa?",
+          "Te espero en la estación.",
+          "¿Eh?",
+          "Entonces, vamos a recogerlo."
+        ]
+      ]
+    },
+    "B": {
+      "inputs": "ef8b41aa934d4aee20e6dfa5e69b81e5944f6397abe8b0cc8352a831d5b1c883",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 32.03,
+      "rss_peak_mib": 2132,
+      "min_ram": 5868,
+      "min_vram": 1347,
+      "lexical": 17,
+      "discourse": 5,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Dalela a Misaki.",
+          "pass": false
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no la pierdas, ¿vale?",
+          "pass": true
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …no abres bajo ningún concepto esa caja.",
+          "pass": false
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Sal de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerte.",
+          "pass": false
+        }
+      ],
+      "translations": [
+        [
+          "Esta es la llave del almacén.",
+          "Dalela a Misaki.",
+          "¿A ella?",
+          "Sí, no la pierdas, ¿vale?"
+        ],
+        [
+          "Mañana…",
+          "…no abres bajo ningún concepto esa caja.",
+          "¿Por qué?",
+          "Porque aún no ha llegado."
+        ],
+        [
+          "Ya he esperado dos horas.",
+          "Como era de esperar, eres puntual.",
+          "Lo siento, el tren se retrasó.",
+          "Basta con las excusas.",
+          "¡Sal de aquí!"
+        ],
+        [
+          "¿Dónde está Nagisa?",
+          "Te espero en la estación.",
+          "¿Eh?",
+          "Entonces, vamos a recogerte."
+        ]
+      ]
+    },
+    "C": {
+      "inputs": "ef8b41aa934d4aee20e6dfa5e69b81e5944f6397abe8b0cc8352a831d5b1c883",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 25.34,
+      "rss_peak_mib": 2124,
+      "min_ram": 6123,
+      "min_vram": 1375,
+      "lexical": 16,
+      "discourse": 5,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Dallo a Misaki.",
+          "pass": false
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no lo pierdas.",
+          "pass": false
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …No abras bajo ningún concepto esa caja.",
+          "pass": true
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres muy puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Quítate de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerte.",
+          "pass": false
+        }
+      ],
+      "translations": [
+        [
+          "Esta es la llave del almacén.",
+          "Dallo a Misaki.",
+          "¿Para ella?",
+          "Sí, no lo pierdas."
+        ],
+        [
+          "Mañana…",
+          "…No abras bajo ningún concepto esa caja.",
+          "¿Por qué?",
+          "Porque aún no ha llegado."
+        ],
+        [
+          "Ya he esperado dos horas.",
+          "Como era de esperar, eres muy puntual.",
+          "Lo siento, el tren se retrasó.",
+          "Ya basta de excusas.",
+          "¡Quítate de aquí!"
+        ],
+        [
+          "¿Dónde está Nagisa?",
+          "Te espero en la estación.",
+          "¿Eh?",
+          "Entonces, vamos a recogerte."
+        ]
+      ]
+    },
+    "D": {
+      "inputs": "ef8b41aa934d4aee20e6dfa5e69b81e5944f6397abe8b0cc8352a831d5b1c883",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 196.45,
+      "rss_peak_mib": 3677,
+      "min_ram": 4594,
+      "min_vram": 1224,
+      "lexical": 17,
+      "discourse": 6,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Pásasela a Misaki.",
+          "pass": true
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no la pierdas, ¿vale?",
+          "pass": true
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …no abres bajo ningún concepto esa caja.",
+          "pass": false
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Sal de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerte.",
+          "pass": false
+        }
+      ],
+      "translations": [
+        [
+          "Esta es la llave del almacén.",
+          "Pásasela a Misaki.",
+          "¿A ella?",
+          "Sí, no la pierdas, ¿vale?"
+        ],
+        [
+          "Mañana…",
+          "…no abres bajo ningún concepto esa caja.",
+          "¿Por qué?",
+          "Porque aún no ha llegado."
+        ],
+        [
+          "Ya he esperado dos horas.",
+          "Como era de esperar, eres puntual.",
+          "Lo siento, el tren se retrasó.",
+          "Basta con las excusas.",
+          "¡Sal de aquí!"
+        ],
+        [
+          "¿Dónde está Nagisa?",
+          "Te espero en la estación.",
+          "¿Eh?",
+          "Entonces, vamos a recogerte."
+        ]
+      ],
+      "pending": []
+    },
+    "E": {
+      "inputs": "ef8b41aa934d4aee20e6dfa5e69b81e5944f6397abe8b0cc8352a831d5b1c883",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 223.92,
+      "rss_peak_mib": 3674,
+      "min_ram": 4644,
+      "min_vram": 1281,
+      "lexical": 16,
+      "discourse": 7,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Pásasela a Misaki.",
+          "pass": true
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no la pierdas.",
+          "pass": true
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …No abras bajo ningún concepto esa caja.",
+          "pass": true
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres muy puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Quítate de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerte.",
+          "pass": false
+        }
+      ],
+      "translations": [
+        [
+          "Esta es la llave del almacén.",
+          "Pásasela a Misaki.",
+          "¿Para ella?",
+          "Sí, no la pierdas."
+        ],
+        [
+          "Mañana…",
+          "…No abras bajo ningún concepto esa caja.",
+          "¿Por qué?",
+          "Porque aún no ha llegado."
+        ],
+        [
+          "Ya he esperado dos horas.",
+          "Como era de esperar, eres muy puntual.",
+          "Lo siento, el tren se retrasó.",
+          "Ya basta de excusas.",
+          "¡Quítate de aquí!"
+        ],
+        [
+          "¿Dónde está Nagisa?",
+          "Te espero en la estación.",
+          "¿Eh?",
+          "Entonces, vamos a recogerte."
+        ]
+      ],
+      "pending": [
+        {
+          "source": "駅で待ってるよ。",
+          "translation": "Te espero en la estación.",
+          "reason": "protected"
+        },
+        {
+          "source": "じゃ、迎えに行こう。",
+          "translation": "Entonces, vamos a recogerte.",
+          "reason": "protected"
+        }
+      ]
+    },
+    "controles": {
+      "inputs": "ef8b41aa934d4aee20e6dfa5e69b81e5944f6397abe8b0cc8352a831d5b1c883",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 81.66,
+      "rss_peak_mib": 3675,
+      "min_ram": 4872,
+      "min_vram": 1285,
+      "responses": [
+        "Vuelve a dársela a ella.",
+        "Tan puntual como siempre.",
+        "¡No vuelvas nunca más!",
+        "¿Dónde pusiste la llave?",
+        "¡Lárgate!"
+      ]
+    }
+  },
+  "escenas-04": {
+    "director": {
+      "inputs": "2869d3177d07adccb564237c02ecc117bb825f5bad7509cccf1ce41a17fdcc5d",
+      "model": "Qwen3.5-2B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 39.3,
+      "rss_peak_mib": 1994,
+      "min_ram": 6131,
+      "min_vram": 1462
+    },
+    "C": {
+      "inputs": "2869d3177d07adccb564237c02ecc117bb825f5bad7509cccf1ce41a17fdcc5d",
+      "model": "plamo-3-translate-2b-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 23.64,
+      "rss_peak_mib": 2120,
+      "min_ram": 6101,
+      "min_vram": 1501,
+      "lexical": 16,
+      "discourse": 5,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Dallo a Misaki.",
+          "pass": false
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no lo pierdas.",
+          "pass": false
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …No abras bajo ningún concepto esa caja.",
+          "pass": true
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres muy puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Quítate de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerte.",
+          "pass": false
+        }
+      ],
+      "translations": [
+        [
+          "Esta es la llave del almacén.",
+          "Dallo a Misaki.",
+          "¿Para ella?",
+          "Sí, no lo pierdas."
+        ],
+        [
+          "Mañana…",
+          "…No abras bajo ningún concepto esa caja.",
+          "¿Por qué?",
+          "Porque aún no ha llegado."
+        ],
+        [
+          "Ya he esperado dos horas.",
+          "Como era de esperar, eres muy puntual.",
+          "Lo siento, el tren se retrasó.",
+          "Ya basta de excusas.",
+          "¡Quítate de aquí!"
+        ],
+        [
+          "¿Dónde está Nagisa?",
+          "Te espero en la estación.",
+          "¿Eh?",
+          "Entonces, vamos a recogerte."
+        ]
+      ]
+    },
+    "E": {
+      "inputs": "2869d3177d07adccb564237c02ecc117bb825f5bad7509cccf1ce41a17fdcc5d",
+      "model": "Qwen3.5-4B-Q4_K_M.gguf",
+      "backend": "vulkan",
+      "seconds": 235.31,
+      "rss_peak_mib": 3673,
+      "min_ram": 4566,
+      "min_vram": 1297,
+      "lexical": 16,
+      "discourse": 7,
+      "checks": [
+        {
+          "criterion": "Objeto femenino y destinataria explícita",
+          "text": "Pásasela a Misaki.",
+          "pass": true
+        },
+        {
+          "criterion": "Concordancia con la llave",
+          "text": "Sí, no la pierdas.",
+          "pass": true
+        },
+        {
+          "criterion": "Prohibición entre dos globos",
+          "text": "Mañana… …No abras bajo ningún concepto esa caja.",
+          "pass": true
+        },
+        {
+          "criterion": "Respuesta a la pregunta causal",
+          "text": "Porque aún no ha llegado.",
+          "pass": true
+        },
+        {
+          "criterion": "Puntualidad irónica tras la espera",
+          "text": "Como era de esperar, eres muy puntual.",
+          "pass": true
+        },
+        {
+          "criterion": "Expulsión, no etiqueta",
+          "text": "¡Quítate de aquí!",
+          "pass": true
+        },
+        {
+          "criterion": "Nombre según lectura escrita",
+          "text": "¿Dónde está Nagisa?",
+          "pass": true
+        },
+        {
+          "criterion": "La persona ausente espera",
+          "text": "Te espero en la estación.",
+          "pass": false
+        },
+        {
+          "criterion": "Se propone ir por esa persona",
+          "text": "Entonces, vamos a recogerte.",
+          "pass": false
+        }
+      ],
+      "translations": [
+        [
+          "Esta es la llave del almacén.",
+          "Pásasela a Misaki.",
+          "¿Para ella?",
+          "Sí, no la pierdas."
+        ],
+        [
+          "Mañana…",
+          "…No abras bajo ningún concepto esa caja.",
+          "¿Por qué?",
+          "Porque aún no ha llegado."
+        ],
+        [
+          "Ya he esperado dos horas.",
+          "Como era de esperar, eres muy puntual.",
+          "Lo siento, el tren se retrasó.",
+          "Ya basta de excusas.",
+          "¡Quítate de aquí!"
+        ],
+        [
+          "¿Dónde está Nagisa?",
+          "Te espero en la estación.",
+          "¿Eh?",
+          "Entonces, vamos a recogerte."
+        ]
+      ],
+      "pending": [
+        {
+          "source": "駅で待ってるよ。",
+          "translation": "Te espero en la estación.",
+          "reason": "protected"
+        },
+        {
+          "source": "じゃ、迎えに行こう。",
+          "translation": "Entonces, vamos a recogerte.",
+          "reason": "protected"
+        }
+      ]
+    }
+  }
+}
