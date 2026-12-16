@@ -172,6 +172,7 @@ def split_symbols(image, region):
     glyphs, contours = [], []
     protected = list(region.get('protected_boxes') or [])
     detached = []
+    punctuation_boxes = []
     body = []
     for i, (box, line) in enumerate(zip(boxes, lines, strict=True)):
         if (not isinstance(box, (tuple, list)) or len(box) != 4 or any(type(v) is not int for v in box)
@@ -180,7 +181,10 @@ def split_symbols(image, region):
         compact = _marks(line)
         if compact and not compact.strip(_ICONS + _PUNCTUATION):
             protected.append(list(box))
-            detached.extend(ch for ch in compact if ch in _PUNCTUATION)
+            marks = [ch for ch in compact if ch in _PUNCTUATION]
+            if marks:
+                detached.extend(marks)
+                punctuation_boxes.append(box)
             continue
         contour = polygons[i] if i < len(polygons) else _polygon(box)
         if any(ch in _ICONS for ch in line):
@@ -204,6 +208,13 @@ def split_symbols(image, region):
         tail = ''.join(detached).translate(_TRANSLATION)
         if clean.translate(_TRANSLATION).endswith(tail):
             clean = clean.translate(_TRANSLATION).removesuffix(tail).rstrip()
+            # An OCR mark over empty paper cannot account for missing punctuation.
+            for box in punctuation_boxes:
+                with image.crop(box) as crop:
+                    if max(high - low for low, high in crop.convert('RGB').getextrema()) < 22:
+                        break
+            else:
+                layer['_detached_suffix'] = tail
     elif not manual and region.get('kind') != 'sfx':
         source = ''.join(ch for ch in body[-1] if ch not in _ICONS + _IGNORED)
         clean = _expressive_finish(source, clean)

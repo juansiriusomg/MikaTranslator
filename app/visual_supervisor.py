@@ -284,6 +284,14 @@ def _inspect(original, output, region, item, outcome, layers, others, balloons, 
     if 'rendered_text' in item and item['rendered_text'] is not None:
         rendered = _canonical(item['rendered_text'], removed_symbols)
         wanted = _canonical(translation, removed_symbols)
+        if removed_symbols and rendered != wanted and not item.get('symbol_move'):
+            # A detached punctuation line may carry the end of the sentence.
+            # Rebuild its source association and check the crop's pixels below.
+            from .expressive_symbols import split_symbols
+            split = split_symbols(original, region)
+            if (split.get('_detached_suffix') and split.get('protected_boxes') == item['symbol_boxes']
+                    and rendered + _canonical(split['_detached_suffix']) == wanted):
+                rendered = wanted
         if rendered != wanted:
             if rendered == wanted.replace('-', '') or rendered.replace('-', '') == wanted.replace('-', ''):
                 pass
@@ -666,14 +674,28 @@ def supervise_page(original, output, regions, warnings, diagnostics, *, target_l
                 and (r['id'] in risky or placements[r['id']].get('recovered') or
                      placements[r['id']].get('neural_repair'))]
     eligible.sort(key=lambda r: (r['id'] not in risky, r['id'] not in flagged))
+    budget = _limit(options, 'supervision_retries', 3, 12) if complete else 0
     ocr_limit = _limit(options, 'post_ocr_budget', 2, 12)
     ocr_disputes = set()
+    reserved = 0
+    defects = defaultdict(set)
+    for issue in issues:
+        if issue.get('region_id') in by_id:
+            defects[issue['region_id']].add(issue['code'])
     for region in eligible[:ocr_limit]:
+        if len(report['post_ocr']) + reserved >= ocr_limit:
+            break
         metrics, issue = _post_ocr(output, placements[region['id']], region, checkpoint)
         report['post_ocr'].append(metrics)
         if issue:
             issues.append(issue)
-            ocr_disputes.add(region['id'])
+            key = region['id']
+            ocr_disputes.add(key)
+            defects[key].add(issue['code'])
+            # A contradicted line cannot be published without an independent
+            # rereading. Keep room for that before sampling lower-risk lines.
+            if reserved < budget and _retry_proposal(region, defects[key], balloons):
+                reserved += 1
 
     def confirm_ocr(rendered, item, region):
         if region['id'] not in ocr_disputes:
@@ -688,14 +710,9 @@ def supervise_page(original, output, regions, warnings, diagnostics, *, target_l
     report['suggestions'] = [{'region_id': k, 'code': c, **({'style':candidates[k,c]} if candidates[k,c] else {}),
                               'corroborated': any(i.get('region_id') == k and i['code'] == c for i in checks)}
                              for k,c in sorted(candidates)]
-    defects = defaultdict(set)
-    for issue in issues:
-        if issue.get('region_id') in by_id:
-            defects[issue['region_id']].add(issue['code'])
     priority = sorted(defects, key=lambda k: (
         (by_id[k].get('editorial') or {}).get('priority') != 'required',
         k not in flagged, not bool(defects[k] & {'overflow','collision','truncated','bad_repair'})))
-    budget = _limit(options, 'supervision_retries', 3, 12) if complete else 0
     accepted = set()
     tried = set()
     for key in priority:
@@ -734,13 +751,16 @@ def supervise_page(original, output, regions, warnings, diagnostics, *, target_l
         for edited, styles in variants:
             if not budget:
                 break
-            budget -= 1
             step = {'region_id': key, 'method': method, 'causes': sorted(defects[key]), 'result': 'unavailable'}
             if styles:
                 step['styles'] = styles
             if len(group) > 1:
                 step['region_ids'] = group
             report['attempts'].append(step)
+            if len(ocr_disputes.intersection(group)) > ocr_limit - len(report['post_ocr']):
+                step.update(result='ocr_unconfirmed', skipped=True)
+                break
+            budget -= 1
             result = _render_candidate(original, edited, list(by_id.values()), placements, target_language, checkpoint)
             if not result:
                 continue

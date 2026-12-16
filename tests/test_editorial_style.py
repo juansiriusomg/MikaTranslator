@@ -65,6 +65,29 @@ class EditorialTests(unittest.TestCase):
         self.assertFalse(items[0]['editorial_preserve'])
         self.assertFalse(items[2]['editorial_preserve'])
 
+    def test_emphasis_and_decoration_require_evidence_without_suppressing_prose(self):
+        for original in ('[decorative] Bloom', '装飾文字：花'):
+            row = dict(original=original, kind='art_text')
+            apply_editorial([row], {})
+            self.assertEqual(row['editorial']['category'], 'decorative')
+            self.assertTrue(row['editorial_preserve'])
+            apply_editorial([row], {'editorial_profile': 'exhaustive'})
+            self.assertFalse(row['editorial_preserve'])
+            for kind in ('dialogue', 'thought', 'narration', 'sign', 'title'):
+                self.assertEqual(decision(original, kind)['priority'], 'required')
+        for original in ('[decorative] EXIT', '飾り文字：第十五話', '[decorative] We have to leave.'):
+            self.assertEqual(decision(original)['priority'], 'required')
+        for original in ('[emphasis] NOW', '強調：今'):
+            self.assertEqual(decision(original)['category'], 'emphasis')
+            self.assertEqual(decision(original, 'dialogue')['priority'], 'required')
+        style = {'fragments': [[3, 4, 20, 28], [24, 4, 48, 28]], 'rotation': 8}
+        marked = decision('NOW!!', confidence=.96, detected_style=style)
+        self.assertEqual((marked['category'], marked['action']), ('emphasis', 'translate'))
+        self.assertEqual(decision('NOW!!', confidence=.96)['category'], 'uncertain')
+        self.assertEqual(decision('NOW', confidence=.96, detected_style=style)['category'], 'uncertain')
+        self.assertEqual(decision('NOW!!', confidence=.45, detected_style=style)['category'], 'uncertain')
+        self.assertEqual(decision('BOOM!!', confidence=.96, detected_style=style)['category'], 'sfx')
+
     def test_director_cannot_supply_geometry_paths_or_unsupported_meaning(self):
         for directive in ({'family': '../../file'}, {'skip': True}, {'curve': 31}, {'rotation': float('nan')},
                           {'weight': True}, {'category': 'decorative'}, {'style': 'shout', 'evidence': '!'},
@@ -253,6 +276,42 @@ class SymbolTests(unittest.TestCase):
         self.assertEqual(out.tobytes(), page.tobytes())
         region.update(original='A♥B', translation='AB')
         self.assertTrue(split_symbols(page, region)['symbol_exception'])
+
+    def test_detached_punctuation_needs_the_matching_undamaged_crop(self):
+        from app.visual_supervisor import _inspect, supervise_page
+        font = ImageFont.truetype(str(_FONTS / _FILES['comic']), 34)
+        for mark, glyph, translation in [('!', '!', '¡Hola!'), ('？', '?', '¿Hola?'),
+                                          ('⁉', '!?', '¡Hola!?'), ('…', '…', 'Hola…')]:
+            with self.subTest(mark=mark), Image.new('RGB', (600, 550), 'white') as page:
+                draw = ImageDraw.Draw(page)
+                draw.ellipse((130, 220, 420, 365), outline='black', width=3)
+                draw.text((177, 265), 'HEY', font=font, fill='black')
+                draw.text((340, 265), glyph, font=font, fill='black')
+                crop = [333, 255, 378, 308]
+                row = dict(id='a', box=[167, 255, 378, 308], original='HEY\n' + mark,
+                           translation=translation, kind='dialogue', language='en', confidence=.98,
+                           glyph_boxes=[[167, 255, 273, 308], crop])
+                apply_editorial([row], {})
+                trace = {'_capture_layers': True}
+                out, warnings = render_page(page, [row], target_language='es', trace=trace,
+                                            automatic_repair=True)
+                with out:
+                    item, = trace['render']
+                    self.assertEqual(item['symbol_boxes'], [crop])
+                    self.assertEqual(item['rendered_text'], translation.removesuffix(glyph))
+                    _, _, issues = supervise_page(page, out, [row], warnings, trace,
+                        options={'post_ocr_budget': 0, 'supervision_retries': 0})
+                    self.assertEqual(issues, [])
+                    self.assertEqual(trace['supervision']['attempts'], [])
+                    def missing(placement):
+                        return any(issue['code'] == 'missing_symbol' for issue in
+                                   _inspect(page, out, row, placement, {}, [], {}, [], 'es'))
+                    self.assertTrue(missing(item | {'symbol_boxes': [[380, 255, 383, 258]]}))
+                    self.assertTrue(missing(item | {'symbol_boxes': []}))
+                    out.paste('white', crop)
+                    self.assertTrue(missing(item))
+                    page.paste('white', crop)
+                    self.assertTrue(missing(item))
 
     def test_move_refused_for_manual_neighbor_texture_or_blocked_destination(self):
         page, region = sample_balloon()

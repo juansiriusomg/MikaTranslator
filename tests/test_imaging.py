@@ -211,6 +211,7 @@ class ImagingSafetyTests(unittest.TestCase):
             regions = detect_regions(page, "rtl", "en")
         self.assertEqual([r["kind"] for r in regions], ["narration", "dialogue", "art_text"])
         self.assertEqual([r["panel_id"] for r in regions], ["p0001", "p0002", "p0001"])
+        self.assertEqual([r["panel_box"] for r in regions], [rtl[0]["box"], rtl[1]["box"], rtl[0]["box"]])
         self.assertTrue(any("onomatopeya" in flag for flag in regions[2]["flags"]))
 
     @unittest.skipUnless(os.name == "nt", "Windows OCR requiere Windows")

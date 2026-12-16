@@ -52,6 +52,8 @@ def join_fragments(parts: list[dict], size: tuple[int, int]) -> dict | None:
                    max(box[2] for box in bounds), max(box[3] for box in bounds)]
     lead['language'] = _common(parts, 'language', 'auto')
     lead['panel_id'] = _common(parts, 'panel_id', None)
+    if not lead['panel_id'] or any(part.get('panel_box') != lead.get('panel_box') for part in parts):
+        lead.pop('panel_box', None)
     lead['kind'] = _common(parts, 'kind', '')
     lead['confidence'] = None
     text = [part.get('original', '') for part in parts if part.get('original')]
@@ -98,6 +100,8 @@ def split_fragments(region: dict, size: tuple[int, int]) -> list[dict]:
                     raw_ocr=reading, glyph_boxes=[box], polygons=[polygon], manual=True,
                     language=region.get('language', 'auto'), kind=region.get('kind', ''),
                     confidence=None, panel_id=region.get('panel_id'), skip=bool(region.get('skip')))
+        if part['panel_id'] and region.get('panel_box'):
+            part['panel_box'] = list(region['panel_box'])
         if not reading and source:
             part['ocr_candidate'] = source
             part['flags'] = ['Confirma qué texto corresponde al fragmento']

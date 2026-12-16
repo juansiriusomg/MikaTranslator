@@ -63,6 +63,9 @@ _SIGNATURE = re.compile(r'^@[a-z\d_][a-z\d_.-]{1,36}$', re.I)
 _NOTE = re.compile(r'^(?:note|editor.s note|translator.s note|footnote|memo)\s*[:–—]|^(?:注釈|注記|訳注|※)\s*', re.I)
 _SIGN = re.compile(r'^(?:no entry|no parking|danger|exit|entrance|keep out|closed|open|warning|caution|'
                    r'立入禁止|立ち入り禁止|危険|注意|出口|入口|営業中|準備中|非常口)(?:[!！]*$|[：:])', re.I)
+_DECORATIVE = re.compile(r'^(?:\[decorative(?: text)?\]|(?:装飾文字|飾り文字)\s*[:：])\s*(.+)$', re.I)
+_EMPHASIS = re.compile(r'^(?:\[emphasis\]|強調\s*[:：])\s*(.+)$', re.I)
+_EMPHATIC_END = re.compile(r'(?:[!！]{2,}|[?？][!！]|[!！][?？]|[‼⁉⁈])$')
 _EXPLICIT = {
     'thought': re.compile(r'^(?:\[(?:thinking|thought)\]|\((?:thinking|thought)\)|心の声[:：])', re.I),
     'narration': re.compile(r'^(?:\[(?:narrator|narration)\]|narrator:|ナレーション[:：])', re.I),
@@ -221,10 +224,32 @@ def _classify(region, original, source_context, directive):
     suggested = directive.get('category')
     if suggested in _REQUIRED:
         return suggested, 'Recomendación vinculada a una cita de esta región.', ''
+    if kind in ('art_text', 'unknown', None):
+        # A label may refer to a sign or a line of prose. Retain the stronger
+        # reading instead of using typography as permission to skip the text.
+        ornament = _DECORATIVE.match(original)
+        emphasis = _EMPHASIS.match(original)
+        if ornament or emphasis:
+            body = (ornament or emphasis)[1]
+            if _SIGN.search(body):
+                return 'sign', 'Aviso identificado en el texto rotulado.', ''
+            if _TITLE.search(body):
+                return 'title', 'Título identificado en el texto rotulado.', ''
+            if len(_WORDS.findall(body)) >= 4 or _JAPANESE_CLAUSE.search(body):
+                return 'narration', 'Cláusula narrativa dentro de una indicación tipográfica.', ''
+            if any(ch.isalnum() for ch in body):
+                if emphasis:
+                    return 'emphasis', 'Indicación explícita de énfasis en el original.', ''
+                if not re.search(r'[!?！？‼⁉⁈…]', body):
+                    return 'decorative', 'Indicación explícita de texto decorativo en el original.', ''
     if len(_WORDS.findall(original)) >= 4 or _JAPANESE_CLAUSE.search(original):
         return 'narration', 'Cláusula léxica con información narrativa fuera de un globo confirmado.', ''
     if suggested in _EFFECTS | {'note'} and (suggested == 'note' or region.get('detected_style')):
         return suggested, 'Indicios visuales y recomendación con una cita de esta región.', ''
+    if (kind == 'art_text' and (region.get('confidence') or 0) >= .90
+            and len((region.get('detected_style') or {}).get('fragments') or ()) >= 2
+            and _EMPHATIC_END.search(original)):
+        return 'emphasis', 'Puntuación enfática y trazos artísticos separados detectados en la imagen.', ''
     if kind == 'sfx' and region.get('detected_style'):
         return 'sfx', 'Grupo de glifos artísticos con indicios de efecto.', ''
     return 'uncertain', 'El significado no se deduce de la ubicación del texto.', ''

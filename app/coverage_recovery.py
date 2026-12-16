@@ -108,7 +108,10 @@ def _map_region(region, view):
     if region.get("detected_style"):
         style = region["detected_style"]
         geometry["detected_style"] = style | {"fragments": [view.box(box) for box in style.get("fragments", ())]}
-    return region | geometry
+    mapped = region | geometry
+    # A crop's local frames do not describe the panels on the source page.
+    mapped.pop("panel_box", None)
+    return mapped
 
 
 def _regions_in_view(image, box, direction, source, alternate, invert=False):
@@ -286,6 +289,10 @@ def recover_missing_regions(original: Image.Image, known_regions: list[dict], fi
             existing_boxes.extend((identifier, glyph) for glyph in glyphs)
             info.update(status="accepted", reason="corroborated", region_id=identifier, confidence=result["confidence"])
             break
+    if accepted:
+        panels = imaging.detect_panels(original, reading_order)
+        for region in accepted:
+            imaging._assign_panel(region, panels)
     return accepted, attempts
 
 

@@ -182,6 +182,8 @@ class FragmentEditorTests(unittest.TestCase):
         aside = {'id': 'middle', 'box': [30, 60, 80, 90], 'original': 'Hi', 'translation': 'Hola', 'language': 'en'}
         second = {'id': 'b', 'box': [40, 9, 60, 29], 'original': 'ドキ', 'language': 'ja', 'kind': 'sfx',
                   'translation': 'TUM', 'manual_translation': True, 'sfx_rotation': 8}
+        first.update(panel_id='p1', panel_box=[0, 0, 35, 50])
+        second.update(panel_id='p2', panel_box=[36, 0, 85, 50])
         regions = [first, aside, second]
         editor.set_page(('project', 1), regions, [], (100, 100))
         editor.list.item(0).setSelected(True)
@@ -193,6 +195,8 @@ class FragmentEditorTests(unittest.TestCase):
         self.assertEqual([region['id'] for region in joined], ['a', 'middle'])
         self.assertEqual(joined[0]['original'], 'ドキドキ')
         self.assertEqual(joined[0]['glyph_boxes'], [first['box'], second['box']])
+        self.assertIsNone(joined[0]['panel_id'])
+        self.assertNotIn('panel_box', joined[0])
         self.assertEqual(phase, 'translated')
 
         editor.set_page(('project', 1), joined, [], (100, 100))
@@ -205,6 +209,7 @@ class FragmentEditorTests(unittest.TestCase):
 
     def test_ocr_group_can_be_split_without_guessing_the_text(self):
         region = {'id': 'r1', 'box': [5, 10, 75, 30], 'kind': 'art_text', 'original': 'ガチャ',
+                  'panel_id': 'p1', 'panel_box': [0, 0, 79, 48],
                   'glyph_boxes': [[5, 10, 34, 30], [38, 12, 75, 30]]}
         parts = split_fragments(region, (100, 100))
         self.assertEqual([part['box'] for part in parts], region['glyph_boxes'])
@@ -212,6 +217,18 @@ class FragmentEditorTests(unittest.TestCase):
         self.assertEqual([part['ocr_candidate'] for part in parts], ['ガチャ', 'ガチャ'])
         self.assertEqual(parts[0]['id'], 'r1')
         self.assertNotEqual(parts[1]['id'], 'r1')
+        self.assertTrue(all(p['panel_box'] == region['panel_box'] for p in parts))
+
+    def test_manual_move_out_of_frame_drops_the_previous_panel_scale(self):
+        editor, events = self.make_editor()
+        region = {'id': 'r1', 'box': [5, 10, 75, 30], 'kind': 'dialogue', 'original': 'Hello',
+                  'panel_id': 'p1', 'panel_box': [0, 0, 79, 48]}
+        editor.set_page(('project', 1), [region], [], (100, 100))
+        editor.box.setText('5, 60, 75, 80')
+        editor.save()
+        moved = events[-1][0][0]
+        self.assertIsNone(moved['panel_id'])
+        self.assertNotIn('panel_box', moved)
 
     def test_editing_rotation_retains_hold_but_manual_translation_releases_it(self):
         editor, events = self.make_editor()

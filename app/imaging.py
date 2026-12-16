@@ -879,6 +879,16 @@ def detect_panels(image: Image.Image, reading_order: str = "ltr") -> list[dict]:
     return _panels_for(np.asarray(sample), scale, _right_to_left(reading_order))
 
 
+def _assign_panel(region, panels):
+    """Keep the panel ID and the font reference in the same page coordinates."""
+    panel = next((item for item in panels if _contains(item["box"], region["box"])), None)
+    region["panel_id"] = panel["id"] if panel else None
+    if panel:
+        region["panel_box"] = list(panel["box"])
+    else:
+        region.pop("panel_box", None)
+
+
 def _text_enclosures(gray: np.ndarray) -> list[tuple[Box, np.ndarray, str]]:
     height, width = gray.shape
     contours, hierarchy = cv2.findContours(cv2.inRange(gray, 220, 255), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
@@ -1445,7 +1455,7 @@ def _with_furigana(lines: list[_Line]) -> list[_Line]:
     return [line for line in lines if id(line) not in annotations]
 
 
-def _merge_effect_readings(regions, proposals, trace):
+def _merge_effect_readings(regions, proposals, trace, panels):
     if not proposals:
         return regions
     by_id = {region["id"]: region for region in regions}
@@ -1467,6 +1477,7 @@ def _merge_effect_readings(regions, proposals, trace):
             "ocr_recovery": {"code":"staggered_effect", "corroborating_views":2,
                              "rectification_degrees":proposal["rectification_degrees"]},
         }
+        _assign_panel(combined[identifier], panels)
         consumed.update(ids)
         if trace is not None:
             detection_ids = [line for part in parts for line in groups[part["id"]]["detection_ids"]]
@@ -1587,7 +1598,6 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
         backgrounds = {_line_background(image, line.box) for line in group}
         background = backgrounds.pop() if len(backgrounds) == 1 else "complex"
         box = _union(boxes)
-        panel = next((item["id"] for item in panels if _contains(item["box"], box)), None)
         kind = _region_kind(boxes, scale, background, enclosures)
         style = next((line.style for line in group if line.style is not None), None)
         if japanese and kind in ("art_text", "unknown") and recognized:
@@ -1616,7 +1626,6 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
             "vertical": group[0].vertical,
             "background": background,
             "kind": kind,
-            "panel_id": panel,
             "flags": flags,
         }
         if (english_budget and language == "en" and not ruby_lines and kind in ("dialogue", "narration", "unknown")
@@ -1688,12 +1697,13 @@ def detect_regions(image: Image.Image, reading_order: str, source_language: str 
                                     "box": list(box), "kind": kind, "language": language})
         if any(line.first_pass is not None for line in group):
             region["ocr_first_pass"] = delimiter.join(line.first_pass if line.first_pass is not None else line.text for line in group)
+        _assign_panel(region, panels)
         regions.append(region)
     if japanese and hybrid:
         from .sfx_staggered import recover_staggered_effects
 
         recovered = recover_staggered_effects(image, regions, recognize_crop, checkpoint=checkpoint)
-        regions = _merge_effect_readings(regions, recovered, trace)
+        regions = _merge_effect_readings(regions, recovered, trace, panels)
     if secondary_ocr:
         _windows_ocr(image, regions)
     if hybrid and not manual:

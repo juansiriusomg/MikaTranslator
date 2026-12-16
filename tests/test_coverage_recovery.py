@@ -64,6 +64,7 @@ class CoverageRecoveryTests(unittest.TestCase):
         self.assertEqual(region["id"], "recovered-0002")
         self.assertEqual(region["ocr_recovery"]["corroborating_views"], 2)
         self.assertIsNone(region["panel_id"])
+        self.assertNotIn("panel_box", region)
         self.assertEqual(region["box"], region["glyph_boxes"][0])
         left, top, right, bottom = region["box"]
         self.assertTrue(255 < left < 400 < right < 545)
@@ -71,6 +72,22 @@ class CoverageRecoveryTests(unittest.TestCase):
         self.assertEqual(region["polygons"][0][0], [left, top])
         self.assertEqual(attempts[0]["reason"], "corroborated")
         self.assertEqual(attempts[0]["region_id"], region["id"])
+
+    def test_recovery_uses_the_page_panel_instead_of_the_local_crop_frame(self):
+        draw = ImageDraw.Draw(self.page)
+        draw.rectangle((5, 32, 137, 449), outline="black", width=5)
+        draw.rectangle((149, 32, 656, 449), outline="black", width=5)
+        locate = _locator(["OPEN THE GATE"] * 2)
+        def local_crop(*args, **kwargs):
+            item, = locate(*args, **kwargs)
+            return [item | {"panel_box": [1, 1, 50, 40]}]
+
+        with patch("app.coverage_recovery.imaging.detect_regions", side_effect=local_crop):
+            recovered, attempts = recover_missing_regions(
+                self.page, [], [self.balloon], reading_order="ltr", source_language="en")
+        self.assertEqual(len(recovered), 1, attempts)
+        self.assertEqual(recovered[0]["panel_id"], "p0002")
+        self.assertEqual(recovered[0]["panel_box"], [149, 32, 657, 450])
 
     def test_discards_agreement_when_ink_is_absent(self):
         with Image.new("RGB", self.page.size, "#b3b3b3") as blank:
