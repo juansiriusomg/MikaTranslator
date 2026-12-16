@@ -666,7 +666,7 @@ class Store:
                     if not region.get('manual_translation'):
                         for key in ('translation', 'initial_translation', 'alternative', 'translated_from',
                                     'translation_engine', 'review', 'reviewer', 'name_evidence', 'model_draft',
-                                    'semantic_review', 'scene_line', 'scene_hints', 'join_next', 'continuity',
+                                    'semantic_review', 'scene_line', 'scene_hints', 'join_next', 'continuity','reference_option',
                                     'concise_translation', 'concise_review', 'editorial_preserve', 'editorial','preserved_reason',
                                     'refresh_translation', 'sfx_review', 'sfx_hold', 'sfx_style_guess'):
                             region.pop(key, None)

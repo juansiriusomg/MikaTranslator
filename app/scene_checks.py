@@ -13,7 +13,7 @@ _THREAT = re.compile(r"\b(?:or else|regret|pay for|hurt|ruin|kill|destroy|warned
                      r"覚えてろ|後悔|許さな|ただじゃ|ただでは|殺|痛い目|ぶっ|脅|さもないと",re.I)
 _FAREWELL = re.compile(r"\b(?:bye|goodbye|farewell|see you|take care|later|good night)\b|"
                        r"さよ[うー]?なら|またね|じゃあね|じゃあな|バイバイ|おやすみ|失礼します",re.I)
-_SECOND_PERSON = re.compile(r"\b(?:tú|te|ti|contigo|usted(?:es)?|"
+_SECOND_PERSON = re.compile(r"\b(?:tú|te|ti|contigo|usted(?:es)?|estás|eres|vas|vienes|"
                             r"(?:a|para|sin|quiero|podemos|quieres|debo|debería|vamos|voy)\s+"
                             r"[a-záéíóúñü]{1,}[aeií]rte)\b",re.I)
 _PERSON_CUE = re.compile(r"私|僕|俺|あなた|お前|君|きみ|あんた|そっち|こちら|自分|くれ|ください|ちょうだい")
@@ -94,30 +94,96 @@ def corroborate_topics(regions):
     return result
 
 
+def explicit_reading(row, rows):
+    """Make a contrastive source for the translator. Never change OCR, facts or named entities."""
+    if not disputed_person(row, row.get('translation', '')):
+        return
+    topic = row['scene_line']['topic']
+    person = topic['name']
+    question = next((r for r in rows if r['id']==topic.get('region')), {})
+    if (not re.fullmatch(r"[A-Za-zÀ-ž][A-Za-zÀ-ž' -]{0,40}", person)
+            or topic['evidence'] not in (question.get('original_with_readings') or question.get('original',''))
+            or not term_present(person, question.get('translation',''))
+            or question.get('skip') or question.get('editorial_preserve')
+            or any(item.get('kind')=='unresolved' for item in question.get('name_evidence',()))):
+        return
+    from .japanese import japanese_morphemes
+    source = row['original']
+    parts = japanese_morphemes(source)
+    if (not parts or len(parts)>26 or re.search(r'[はが]|[。！？].+', source)
+            or any(t['pos'][:3]==('名詞','固有名詞','人名') for t in parts)):
+        return
+    # The answer to "where?" frequently elides the subject of a locative or progressive clause.
+    if (any(t['pos'][1]=='格助詞' and t['text'] in ('で','に') for t in parts)
+            and re.search(r'(?:[てで]い?る|にい(?:る|ます)|[てで]います)(?:よ|ね|よね)?[。！!…]*$', source)):
+        start, particle, role = 0, 'は', 'subject'
+    else:
+        # Volitional movement with a purpose verb. The group's destination can be
+        # a person. Choose a particle only for verbs with known argument structure.
+        motion = next((t for t in parts if t['pos'][0] in ('動詞','名詞') and
+                       re.fullmatch(r'に(?:行|い)(?:こう|きましょう)(?:よ|ね)?[。！!…]*',source[t['end']:])), None)
+        if not motion:
+            return
+        prefix = source[:motion['start']]
+        if (not re.fullmatch(r'(?:それ)?(?:じゃあ?|では)[、, \u3000]*',prefix)
+                and any(t['pos'][0] not in ('接続詞','補助記号','感動詞','副詞','空白')
+                        for t in parts if t['start']<motion['start'])):
+            return
+        # Some purpose stems are tokenized as standalone verbal nouns.
+        if motion['base'] in ('会う','逢う','謝る','会い','逢い','謝り'):
+            particle = 'に'
+        elif motion['base'] in ('迎える','探す','捜す','呼ぶ','助ける','訪ねる','見舞う','誘う','送る',
+                               '迎え','探し','捜し','見舞い'):
+            particle = 'を'
+        else:
+            return
+        start, role = motion['start'], 'object'
+    return {'original':source, 'topic_quote':topic['evidence'], 'role':role, 'name':person,
+            'expanded':source[:start]+person+particle+source[start:]}
+
+
+def translate_reading(model, row, reading, glossary):
+    """This hypothesis is usable only as an A/B option against the unchanged Japanese source."""
+    draft = model.translate(reading['expanded'],'ja','es',[],glossary)
+    if (not model.last_warnings and term_present(reading['name'],draft) and not disputed_person(row,draft)):
+        row['reference_option'] = reading | {'spanish':draft, 'model':model.model_path.name}
+
+
 def reconsider_people(model, index, answers, context):
     """Seek an independent reading of high-risk ellipses. Do not send the suspect Spanish wording."""
-    pending = {}
+    pending, decisions = {}, {}
     for key, row in index.items():
         item = answers[key]
+        option = row.get('reference_option')
+        if option and item['action']!='ocr' and (current := explicit_reading(row,index.values())):
+            if (all(option.get(k)==value for k,value in current.items())
+                    and term_present(current['name'],option.get('spanish',''))):
+                answers[key] = dict(source_quote=row['original'],meaning_es=option['spanish'],
+                                    issue='reference',action='correct')
+                decisions[key] = option | {'status':'candidate', 'quote':row['original']}
+                continue
         if (item['action'] not in ('keep','correct') or not disputed_person(row,row.get('translation',''))
                 or (item['meaning_es'].strip() and not disputed_person(row,item['meaning_es']))):
             continue
         topic = row['scene_line']['topic']
         pending[key] = {'original':row['original'],'topic_quote':topic['evidence'],'name':topic['name']}
     if not pending:
-        return {}
-    schema = record(quote={'type':'string'},spanish={'type':'string'},role=enum('subject','object','neither','unknown'))
+        return decisions
+    # The model may decline a line. Only the matching source or abstention is
+    # allowed as an anchor. A generated Spanish gloss is never source evidence.
+    schema = record(**{key:record(quote=enum(item['original'], ''),
+                                  role=enum('subject','object','neither','unknown'),
+                                  spanish={'type':'string'}) for key,item in pending.items()})
     prompt = (
-        'Produce a competing Spanish reading of each marked Japanese line. First quote the exact target. '
-        'Translate it under this hypothesis: the named person is absent, and the speakers discuss that person. '
-        'Use the supplied name explicitly in Spanish. Do not use second person or guess gender. '
-        'Then classify the named person as subject or object of this line. An answer to a location question '
-        'can omit the absent subject. In a group proposal the speakers may be the subject and the absent '
-        'person the object. Use neither or unknown if unsupported. Do not invent actions, facts or places.')
+        'Traduce del japonés al español. En cada turno marcado examina la hipótesis de que los dos '
+        'interlocutores hablan de una persona ausente. Copia el original japonés y decide si esa persona '
+        'es sujeto (subject), complemento (object) o ninguno (neither). Si falta evidencia indica unknown. '
+        'Si es sujeto, empieza la traducción con su nombre y conjuga en tercera persona. Si es complemento, '
+        'escribe su nombre después del verbo. Usa literalmente el nombre del campo name. Conserva los demás '
+        'detalles del original. No inventes género, acciones ni lugares.')
     evidence = [r['original'][:180] for r in index.values()]
     votes = model.ask('referents',prompt,{'dialogue':evidence,'targets':pending,'nearby':list(context)[:2]},
-                      record(**{k:schema for k in pending}),limit=100*len(pending)+90)
-    decisions = {}
+                      schema,limit=100*len(pending)+90)
     for key, vote in votes.items():
         status = 'candidate'
         if vote['role'] not in ('subject','object'):

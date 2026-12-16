@@ -15,6 +15,7 @@ from .narrative import contextual_translation, cues, memory_snippets, source_wit
 from .repair_cache import RepairCache
 from .review_summary import ISSUES
 from .resources import Monitor, lower_priority
+from .scene_checks import explicit_reading, translate_reading
 from .store import PROFILES, Store, source_files, source_fingerprint
 from .translation import (DEFAULT_JAPANESE_MODEL, TranslationError, TranslationResourceError,
                           Translator, contextual_english_glossary, strip_response_labels)
@@ -592,13 +593,26 @@ class Work:
                               model_draft=getattr(model, 'last_raw_translation', '') if model else '',
                               review=problems, name_evidence=evidence)
                 for key in ('refresh_translation', 'sfx_hold', 'sfx_review', 'reviewer', 'semantic_review',
-                            'continuity', 'concise_translation', 'concise_review', 'alternative','alternative_flags'):
+                            'continuity', 'concise_translation', 'concise_review', 'alternative','alternative_flags',
+                            'reference_option'):
                     region.pop(key, None)
                 context[current_index] = (*current, model_source, contextual_translation(region))
                 retry = region.pop('request_alternative', False)
+                if (model and model.backend != 'marian' and editorial.enabled(options)
+                        and options.get('editorial_retries',1) and not retry
+                        and (reading := explicit_reading(region, page['regions']))):
+                    try:
+                        self.check()
+                        inferences += 1
+                        translate_reading(model,region,reading,matching)
+                    except TranslationResourceError:
+                        raise
+                    except TranslationError:
+                        region['review'].append('No se pudo contrastar la referencia con otra lectura.')
                 if retry and original not in matching and model.backend == 'marian':
                     region['review'].append('Las alternativas contextuales requieren un modelo GGUF cargado.')
-                if ((retry or (problems and not evidence and options['mode'] == 'quality')) and original not in matching
+                if ((retry or (problems and not evidence and options['mode'] == 'quality'
+                               and not region.get('reference_option'))) and original not in matching
                         and model.backend != 'marian'):
                     try:
                         inferences += 1
@@ -690,6 +704,9 @@ class Work:
                     editorial.stage_start(self, 'Composición y reconstrucción local')
                 diagnostics['_capture_layers'] = True
             page_language = _page_language(page['regions'], options)
+            from .semantic_editor import CJK
+            from unicodedata import normalize
+            approved_terms = None
             layers = []
             for region in page['regions']:
                 reason = ''
@@ -707,8 +724,22 @@ class Work:
                     clean = region['translation']
                     if region.get('translation_engine') != 'Glosario de la obra':
                         clean = strip_response_labels(clean, original_text)
+                    residual = False
+                    if (options['target'] == 'es' and not region.get('skip')
+                            and region.get('translation_engine') not in ('Glosario de la obra', 'Diccionario de efectos')
+                            and CJK.search(normalize('NFKC', clean))):
+                        # Leave intentional spellings alone, but never print a mixed draft over the source.
+                        if approved_terms is None:
+                            approved_terms = self.store.glossary(self.identifier)
+                        allowed = matching_terms(approved_terms, original_text)
+                        unchecked = clean
+                        for term, value in sorted(allowed.items(), key=lambda pair: -len(pair[1])):
+                            unchecked = unchecked.replace(value, '', max(1, original_text.casefold().count(term.casefold())))
+                        residual = any(ch.isalpha() for ch in CJK.findall(normalize('NFKC', unchecked)))
                     if not clean:
                         reason = 'model_scaffold'
+                    elif residual:
+                        reason = 'residual_name'
                     elif (_invariant_measurements(original_text, _measurement_language(region, page_language))
                           and region.get('translation_engine') != 'Glosario de la obra'):
                         reason = 'invariant_measurement'
@@ -720,7 +751,7 @@ class Work:
                             region.pop('semantic_review',None)
                             region.setdefault('review',[]).append('La traducción se limpió después de la revisión.')
                 if reason in ('invariant_measurement','excluded_by_profile','translation_identity',
-                              'model_scaffold','uncorroborated_ocr'):
+                              'model_scaffold','uncorroborated_ocr','residual_name'):
                     region['preserved_reason'] = reason
                 layers.append(region | {'skip': True, 'composition_exclusion': reason} if reason else region)
             output, warnings = imaging.render_page(
@@ -802,12 +833,15 @@ class Work:
             reason = region.get('composition_exclusion')
             if reason == 'model_scaffold':
                 warnings.append(f"{region['id']}: el modelo devolvió una etiqueta en lugar del diálogo.")
+            if reason == 'residual_name':
+                warnings.append(f"{region['id']}: se conservó el recorte porque el borrador español aún contiene "
+                                "caracteres del idioma original. Comprueba la lectura o el glosario.")
             if (reason == 'translation_identity' and region.get('translation_engine') != 'Glosario de la obra'
                     and not region.get('name_evidence') and not region.get('review')
                     and not (decision.get('verified') and decision.get('translation') == region.get('translation'))):
                 warnings.append(f"{region['id']}: el resultado coincide con el original. Comprueba la traducción.")
             if region.get('skip') and not (region.get('sfx_hold') or _retained_weak_ocr(region)
-                                           or reason == 'translation_identity'):
+                                           or reason in ('translation_identity','residual_name')):
                 continue
             warnings.extend(f"{region['id']}: {warning}" for warning in region.get('review', ()))
             if not region.get('translation') and not region.get('skip'):

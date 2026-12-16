@@ -72,7 +72,10 @@ class Answers:
                                    issue='meaning' if proposed else 'faithful', action='correct' if proposed else 'keep')
         elif task == 'compare':
             output = {}
-            for key, item in data['options'].items():
+            pairs = data.get('options')
+            if pairs is None:
+                pairs = {k:dict(source=data['Japanese'][k],A=data['A'][k],B=data['B'][k]) for k in data['check_turns']}
+            for key, item in pairs.items():
                 text = item['source']
                 chosen = 'A' if item['A'] == self.proposals[text] else 'B'
                 output[key] = dict(quote=text, better=self.votes.get(text, chosen))
@@ -143,7 +146,7 @@ class SceneContractTests(unittest.TestCase):
         topic = dict(name='Rin', evidence='凛（りん）はどこ')
         row = line('a','公園にいるよ。','Te espero en el parque.', language='ja',
                    scene_line=dict(topic=topic,evidence='公園',source='公園にいるよ。'))
-        for text in ('Voy a buscarte.', 'Te está esperando.', 'Voy contigo.'):
+        for text in ('Voy a buscarte.', 'Te está esperando.', 'Voy contigo.', 'Estás leyendo un libro.'):
             self.assertTrue(disputed_person(row,text))
         self.assertFalse(disputed_person(row | {'original':'君を待っているよ。'}, 'Te espera.'))
         self.assertFalse(disputed_person(row | {'recipient_id':'p1'}, 'Te espera.'))
@@ -334,6 +337,53 @@ class PipelineTests(unittest.TestCase):
 
     def page(self, page_number=1):
         return self.store.page(self.project, page_number)
+
+    def test_second_reading_is_a_proposal_until_a_separate_vote(self):
+        source = '公園で走ってるよ。'
+        draft = 'Estás corriendo en el parque.'
+        alternative = 'Rin está corriendo en el parque.'
+        question = line('q','凛（りん）はどこ？','¿Dónde está Rin?',language='ja')
+        row = line('a',source,language='ja',scene_line=dict(source=source,evidence='公園',
+                   topic=dict(region='q',name='Rin',evidence='凛（りん）はどこ',reading_only=True)))
+        page = self.seed(1,[question,row])
+        self.translator.translate.side_effect = [draft, alternative]
+        self.work.translate(page,self.options)
+        attempted = self.page()['regions'][1]
+        self.assertEqual(attempted['original'],source)
+        self.assertEqual(attempted['translation'],draft)
+        self.assertEqual(attempted['reference_option']['spanish'],alternative)
+        self.assertEqual(self.translator.translate.call_args.args[0], 'Rinは' + source)
+        self.assertEqual(self.page()['diagnostics']['translation_inferences'],2)
+        self.answers.proposals[source] = alternative
+        self.answers.votes[source] = 'neither'
+        self.work.review(page,self.options)
+        result = self.page()['regions'][1]
+        self.assertEqual(result['translation'],draft)
+        self.assertFalse(result['semantic_review']['verified'])
+        self.assertEqual(result['semantic_review']['reason'],'no_consensus')
+        comparison = self.answers.requests[-1][1]
+        self.assertEqual(comparison['Japanese'],{'1':question['original'],'2':source})
+        for script in ('A','B'):
+            self.assertEqual(comparison[script]['1'],question['translation'])
+        self.assertEqual({comparison[k]['2'] for k in ('A','B')},{alternative,draft})
+        self.answers.votes.clear()
+        result = review_batch(self.answers,[question,attempted],{},review_flags)['a']
+        self.assertEqual(result['translation'],alternative)
+        self.assertTrue(result['verified'])
+        self.assertEqual(result['evidence'],source)
+
+    def test_subject_expansion_requires_a_matching_name_and_an_omitted_argument(self):
+        from app.scene_checks import explicit_reading
+        question = line('q','蓮（れん）は今どこ？','¿Dónde está Ren?',language='ja')
+        row = line('a','それじゃ、探しに行こう。','Entonces, vamos a buscarte.',language='ja',
+                   scene_line=dict(evidence='探し',topic=dict(region='q',name='Ren',evidence='蓮（れん）は今どこ')))
+        self.assertEqual(explicit_reading(row,[question])['expanded'],'それじゃ、Renを探しに行こう。')
+        for change in ({'original':'カギを探しに行こう。'},{'original':'君を探しに行こう。'},
+                       {'manual_translation':True},{'recipient_id':'r'},{'continuity':{'source':'other'}}):
+            self.assertIsNone(explicit_reading(row | change,[question]))
+        for change in ({'translation':'¿Dónde está la flor?'},{'skip':True},{'original':'誰？'},
+                       {'name_evidence':[{'kind':'unresolved'}]}):
+            self.assertIsNone(explicit_reading(row,[question | change]))
 
     def test_saved_memory_excludes_unverified_or_stale_drafts(self):
         from app.narrative import excerpts, memory_snippets, observations

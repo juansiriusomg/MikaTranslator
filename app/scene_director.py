@@ -81,7 +81,7 @@ def named_people(characters):
 
 def topic_reference(source, characters):
     """A named topic of a location question may be absent. It does not identify either speaker."""
-    from .japanese import japanese_morphemes, romanize_kana
+    from .japanese import personal_spellings, romanize_kana
     match = re.search(r'(?P<name>[一-龯々]{1,6}|[ァ-ヶー]{2,12})(?:[（(](?P<kana>[ぁ-ゖァ-ヶー]{1,20})[）)])?'
                       r'(?:さん|ちゃん|くん)?(?:は|って)(?:今|いま)?(?:どこ|何処)', source)
     if not match:
@@ -89,12 +89,14 @@ def topic_reference(source, characters):
     alias = match['name']
     written = romanize_kana(match['kana']) if match['kana'] else None
     record = next((person for person in characters if alias in person.get('aliases',())),{})
+    expected = (record.get('readings') or {}).get(alias)
+    if expected and written and (romanize_kana(expected) or expected).casefold() != written.casefold():
+        return None
     preferred = record.get('forms',{}).get(alias) or record.get('name')
     name = preferred or written
     if not name:
         return None
-    personal = bool(preferred or any(t['text']==alias and t['pos'][:3]==('名詞','固有名詞','人名')
-                                    for t in japanese_morphemes(source)))
+    personal = bool(preferred or alias in personal_spellings(source))
     return {'name':name,'evidence':match[0],'role':'possible third person being discussed',
             'reading_only':not personal}
 

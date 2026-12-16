@@ -252,7 +252,7 @@ def joint_translation(work, page, region, model, options, neighbors, glossary, c
 
 def _review_key(r, glossary):
     return digest([r['original'],r.get('translation'),r.get('alternative'),r.get('scene_line'),glossary,
-                   r.get('name_evidence'),r.get('ocr_candidate'),r.get('continuity'),_turn_key(r)])
+                   r.get('name_evidence'),r.get('ocr_candidate'),r.get('continuity'),r.get('reference_option'),_turn_key(r)])
 
 
 def _apply_reviews(group, records, glossary):
@@ -398,39 +398,79 @@ def review(work, page, options):
     _save(work,page,diagnostics,phase='translated')
 
 
+def _checkpoint_visual(work, page, diagnostics):
+    """Persist completed model decisions without publishing any unaudited pixels or layers."""
+    stored = work.store.page(work.identifier, page['number'])['diagnostics']
+    for key in ('visual_revision', 'visual_attempts', 'visual_direction', 'concise_input',
+                'editorial_exceptions', 'editorial_calls', 'timings_s'):
+        if key in diagnostics:
+            stored[key] = diagnostics[key]
+        else:
+            stored.pop(key, None)
+    # A concise proposal is carried in the region. The published translation
+    # changes only if supervise_page independently accepts its layout.
+    _save(work, page, stored)
+
+
 def visual_pass(work, options, diagnostics, original, output, layers, *, page=None):
-    from .visual_direction import candidates, advise
+    from .visual_direction import candidates, advise, semantic_context
     from .worker import review_flags
     ranked = candidates(layers, diagnostics)
     difficult = [e['region_id'] for e in diagnostics.get('composition', ()) if e.get('request_concise')]
     concise = [r for r in layers if r['id'] in difficult and r.get('translation') and _eligible(r)
                and not r.get('continuity') and not r.get('concise_translation')]
+    # An explicit recompose or edit increments the page revision. A pause, an
+    # automatic OCR recovery or a checkpoint must not replenish its budget.
+    if page is not None and diagnostics.get('visual_revision') != page.get('revision'):
+        diagnostics['visual_revision'] = page.get('revision')
+        diagnostics['visual_attempts'] = []
     attempts = diagnostics.setdefault('visual_attempts', [])
-    vision = bool(ranked and ranked[0][0]>=2 and len(attempts)<options.get('visual_budget',1))
-    fingerprint = digest([[[r['id'],r.get('original'),r.get('translation'),r.get('box'),r.get('font_size'),
-                            r.get('kind'),r.get('offset_x'),r.get('offset_y')] for _,r in ranked],
-                          diagnostics.get('composition',[])])
+    limit = options.get('visual_budget',1)
+    requested = bool(ranked and ranked[0][0] >= 2 and limit > 0)
+    fingerprint = digest([options.get('editorial_model', 'auto'),
+                          [[r['id'],r.get('original'),r.get('translation'),r.get('box'),r.get('font_size'),
+                            r.get('kind'),r.get('offset_x'),r.get('offset_y'),r.get('editorial',{}).get('category'),
+                            semantic_context(r)]
+                           for _,r in ranked],
+                          diagnostics.get('composition',[]), diagnostics.get('render',[])])
     previous = diagnostics.get('visual_direction',{})
-    if previous.get('input_hash')==fingerprint:
-        return previous.get('suggestions',[])
+    if not ranked or ranked[0][0] < 2:
+        _retry_stage(diagnostics, 'Dirección visual')
+    if not difficult:
+        _retry_stage(diagnostics, 'Ajuste de extensión')
+    cached = requested and previous.get('image') and previous.get('input_hash') == fingerprint
+    suggestions = []
+    if cached:
+        _retry_stage(diagnostics, 'Dirección visual')
+        suggestions = previous.get('suggestions',[])
+    else:
+        diagnostics.pop('visual_direction', None)
+    vision = requested and not cached and len(attempts) < limit and fingerprint not in attempts
     if vision and not choose_size(options,work.monitor.sample()['ram_free'],vision=True):
         failure(diagnostics,'Dirección visual','Visión sin modelo, proyector o memoria suficientes. Se usó la auditoría local.')
         vision = False
-    if not vision and (not concise or not options.get('editorial_retries',1)):
-        return []
-    if fingerprint in attempts:
-        return []
-    suggestions = []
+    shorten = bool(concise and options.get('editorial_retries',1) and options.get('supervision_retries',3)
+                   and diagnostics.get('concise_input') != fingerprint)
+    if not vision and not shorten:
+        return suggestions
+    stage = 'Dirección visual' if vision else 'Ajuste de extensión'
     try:
         with session(work,options,diagnostics,'Supervisión visual' if vision else 'Ajuste de extensión',
                      vision=vision,page=page) as model:
             if vision:
-                attempts.append(fingerprint)
                 try:
                     suggestions = advise(model, original, output, ranked, diagnostics)
                 except TranslationError as error:
                     failure(diagnostics,'Dirección visual',error)
-            if concise and options.get('editorial_retries',1)>0:
+                else:
+                    _retry_stage(diagnostics, 'Dirección visual')
+                    diagnostics['visual_direction'] = {'model':model.model_path.name, 'suggestions':suggestions,
+                                                       'input_hash':fingerprint, 'image':True}
+                # A rejected reply spent one attempt. A pause while waiting for
+                # a reply did not finish that attempt and can safely resume it.
+                attempts.append(fingerprint)
+            if shorten:
+                stage = 'Ajuste de extensión'
                 glossary = work.store.glossary(work.identifier)
                 for group in batches(concise[:options.get('supervision_retries',3)],4):
                     reports = review_batch(model,group,glossary,review_flags,concise=True)
@@ -439,8 +479,11 @@ def visual_pass(work, options, diagnostics, original, output, layers, *, page=No
                         if report['verified'] and report['decision']=='correct':
                             r['concise_translation'] = report['translation']
                             r['concise_review'] = report
-            diagnostics['visual_direction'] = {'model':model.model_path.name,'suggestions':suggestions,
-                                                 'input_hash':fingerprint,'image':vision}
+                _retry_stage(diagnostics, stage)
+                diagnostics['concise_input'] = fingerprint
     except TranslationError as error:
-        failure(diagnostics,'Dirección visual',error)
+        failure(diagnostics,stage,error)
+    finally:
+        if page is not None and page.get('phase') == 'rendering':
+            _checkpoint_visual(work, page, diagnostics)
     return suggestions

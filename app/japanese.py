@@ -326,6 +326,23 @@ def japanese_morphemes(text: str) -> tuple[dict, ...]:
         )
 
 
+def personal_spellings(text: str) -> set[str]:
+    """Sudachi can include the entire parenthesized reading in a name's surface."""
+    result = set()
+    for token in japanese_morphemes(text):
+        if token["pos"][:3] != ("名詞", "固有名詞", "人名"):
+            continue
+        surface = token["text"]
+        # The alias must be the literal spelling before the reading, not a
+        # normalized dictionary form. _mention_pattern captures the reading.
+        ruby = re.search(rf"\s*{RUBY}$", surface)
+        if ruby:
+            surface = surface[:ruby.start()]
+        if surface:
+            result.add(surface)
+    return result
+
+
 @dataclass(frozen=True)
 class Reference:
     alias: str
@@ -349,8 +366,7 @@ def references(text: str, context: Sequence[str] | str | None, glossary: Mapping
         return ()
     records = {alias: record for record in characters for alias in record["aliases"] if alias}
     glossary = glossary or {}
-    dictionary = {token["text"] for token in japanese_morphemes(text)
-                  if token["pos"][:3] == ("名詞", "固有名詞", "人名")}
+    dictionary = personal_spellings(text)
     candidates = set(SHORT_NAME_CANDIDATES) | dictionary | set(records)
     for match in re.finditer(rf"([{KANJI}]{{1,5}}|[{KATAKANA}]{{2,12}})\s*{RUBY}", text):
         if _reading(match["reading"]):

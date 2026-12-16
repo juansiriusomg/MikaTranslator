@@ -369,7 +369,7 @@ class Editor(QWidget):
         if (original != region.get('original') or translation != region.get('translation', '')
                 or self.skip.isChecked() != bool(region.get('skip')) or self.kind.currentData() != region.get('kind')):
             for field in ('semantic_review', 'continuity', 'join_next', 'concise_translation', 'concise_review',
-                          'editorial', 'editorial_preserve', 'scene_hints', 'scene_line', 'visual_directive'):
+                          'editorial', 'editorial_preserve', 'scene_hints', 'scene_line', 'visual_directive','reference_option'):
                 region.pop(field, None)
         if original != region.get('original'):
             if region.pop('sfx_hold', None):
@@ -394,6 +394,10 @@ class Editor(QWidget):
             region.pop('preserve_bounds', None)
         if coordinates != region['box']:
             region['box'] = coordinates
+            panel = region.get('panel_box')
+            if panel and not (panel[0] <= x0 and panel[1] <= y0 and x1 <= panel[2] and y1 <= panel[3]):
+                region.pop('panel_box', None)
+                region['panel_id'] = None
         region.update(translation=translation, language=self.language.currentData(),
                       font_size=self.size_input.value() or None, skip=self.skip.isChecked(),
                       offset_x=self.x_offset.value(), offset_y=self.y_offset.value(), kind=self.kind.currentData(),

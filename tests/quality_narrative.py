@@ -9,6 +9,7 @@ import re
 from time import monotonic
 
 from app.narrative import contextual_translation
+from app.scene_checks import explicit_reading, translate_reading
 from app.scene_director import apply_scene, can_join, digest, plan_scene, split_translation
 from app.scene_model import SceneModel
 from app.semantic_editor import review_batch, safe_candidate
@@ -123,6 +124,9 @@ def measure(path, director='2B', editor='4B', *, director_only=False, editorial_
                         continue
                 row['translation'] = engine.translate(row['original'],'ja','es',context,{})
                 row['name_evidence'] = engine.last_name_evidence
+                if plans and (reading := explicit_reading(row, group)):
+                    meter.check()
+                    translate_reading(engine, row, reading, {})
         return outputs
 
     def revise(engine, meter, groups):
