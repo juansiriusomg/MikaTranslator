@@ -7,9 +7,10 @@ from time import monotonic
 from app.resources import lower_priority
 from app.scene_checks import explicit_reading, translate_reading
 from app.translation import Translator, DEFAULT_JAPANESE_MODEL
-from app.scene_director import apply_scene, plan_scene
+from app.scene_director import apply_scene, plan_scene, digest
 from app.scene_model import SceneModel, choose_size
-from app.semantic_editor import review_batch
+from app.semantic_editor import review_batch, conversation_vote, line_payload, grounded, safe_candidate
+from app.language_checks import term_present
 from app.worker import review_flags
 from tests.quality_narrative import Meter
 
@@ -67,10 +68,62 @@ def measure(output, size='auto'):
     save('metrics', dict(editor=selected, calls=editor.calls, seconds=round(monotonic()-start, 2), **meter.result()))
 
 
+def replay_comparison(source, output, size, *, reverse=False):
+    """Audit order sensitivity of just the vote with saved alternatives, without reloading other engines."""
+    def read(name):
+        return json.loads((source/(name+'.json')).read_text(encoding='utf8'))
+
+    output.mkdir(parents=True,exist_ok=False)
+    meter = Meter()
+    selected = choose_size({'editorial_model':size},meter.samples[-1]['ram_free'])
+    if not selected:
+        raise RuntimeError('Sin margen para el editor seleccionado.')
+    start = monotonic()
+    rows = read('director')['rows']
+    with SceneModel({},selected,checkpoint=meter.check) as model:
+        for name,group in rows.items():
+            reports = read(name)
+            comparisons,labels = {},{}
+            data = {str(i):line_payload(row,{}) for i,row in enumerate(group,1)}
+            for i,row in enumerate(group,1):
+                report = reports[row['id']]
+                chain = report.get('reference_check') or {}
+                if not chain.get('expanded'):
+                    continue
+                assert (row['original'],row['translation']) == DIALOGUES[name][i-1]
+                assert report['evidence']==row['original'] and safe_candidate(row,chain['spanish'],{},review_flags)
+                assert explicit_reading(row,group)['expanded']==chain['expanded']
+                assert term_present(chain['name'],chain['spanish'])
+                first = int(digest([chain['topic_quote'],chain['name']])[:4],16)%2==0
+                label = 'A' if first != reverse else 'B'
+                labels[str(i)] = label
+                comparisons[str(i)] = {label:chain['spanish'], ('A' if label=='B' else 'B'):row['translation'],
+                                       'source':row['original']}
+            if not comparisons:
+                continue
+            result = conversation_vote(model,data,comparisons,[])
+            changed = {i:comparisons[i][target] for i,target in labels.items()
+                       if result[i]['better']==target and grounded(result[i]['quote'],data[i]['source'])}
+            report = dict(source=name,model=model.model_path.name,options=comparisons,decision=result,
+                          accepted=changed,call=model.calls[-1])
+            (output/f'{name}-{selected}.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
+            print(name, result, changed, flush=True)
+    metrics = dict(seconds=round(monotonic()-start,2), reversed=reverse, **meter.result())
+    (output/'metrics.json').write_text(json.dumps(metrics,indent=2),encoding='utf8')
+    print(metrics)
+
+
 if __name__ == '__main__':
     cli = argparse.ArgumentParser()
     cli.add_argument('directory', type=Path)
     cli.add_argument('--editor', choices=['auto','2B','4B'], default='auto')
+    cli.add_argument('--replay', type=Path, help='Use the saved scene and alternatives to check just the A/B comparison.')
+    cli.add_argument('--reverse', action='store_true', help='Reverse the order in a replay.')
     args = cli.parse_args()
     lower_priority()
-    measure(args.directory, args.editor)
+    if args.replay:
+        replay_comparison(args.replay,args.directory,args.editor,reverse=args.reverse)
+    elif args.reverse:
+        cli.error('--reverse requiere --replay')
+    else:
+        measure(args.directory, args.editor)
