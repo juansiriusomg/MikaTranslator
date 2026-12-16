@@ -13,6 +13,12 @@ WEIGHTS = {s: ROOT / 'models' / f'Qwen3.5-{s}-Q4_K_M.gguf' for s in ('4B', '2B')
 PROJECTORS = {s: ROOT / 'models' / f'Qwen3.5-{s}-mmproj-F16.gguf' for s in WEIGHTS}
 
 
+def required_ram(options, size, *, vision=False):
+    # Admission thresholds in MiB, including headroom for the CPU-side projector.
+    minimum = {'4B': 7200, '2B': 5400} if vision else {'4B': 6200, '2B': 4300}
+    return max(minimum[size], options.get('memory_floor_mib') or 4300)
+
+
 def choose_size(options, available, *, vision=False):
     preference = options.get('editorial_model', 'auto')
     for size in WEIGHTS:
@@ -20,8 +26,7 @@ def choose_size(options, available, *, vision=False):
             continue
         if vision and not PROJECTORS[size].is_file():
             continue
-        if available >= max(options.get('memory_floor_mib') or 4300,
-                            (5600 if size == '4B' else 4300) + (950 if vision else 0)):
+        if available >= required_ram(options, size, vision=vision):
             return size
     return None
 
@@ -81,8 +86,7 @@ class SceneModel(_LlamaServer):
             'backend': options.get('backend') if options.get('backend') in ('cpu', 'vulkan') else 'auto',
             'threads': min(3, options.get('threads') or 3), 'translation_timeout': 240,
             'gpu_layers': 14 if size == '4B' else 21,
-            'memory_floor_mib': max((5600 if size == '4B' else 4300) + (950 if vision else 0),
-                                    options.get('memory_floor_mib') or 4300),
+            'memory_floor_mib': required_ram(options, size, vision=vision),
             'vram_floor_mib': options.get('vram_floor_mib') or 896,
         })
 

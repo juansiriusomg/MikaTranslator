@@ -156,6 +156,7 @@ foreach ($type in $assets.Keys) {
     $asset = $assets[$type]
     $label = switch ($type) {
         'reviewer' { 'Escenas y revision Qwen3.5 2B' }
+        'lightprojector' { 'Proyector visual Qwen3.5 2B' }
         'director' { 'Escenas, revision y vision Qwen3.5 4B' }
         'projector' { 'Proyector visual Qwen3.5 4B' }
         'japanese' { 'Traductor japones PLaMo' }

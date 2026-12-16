@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from app import editorial_pipeline as editorial
 from app.narrative import contextual_translation
 from app.scene_director import can_join, plan_scene, relevant_evidence
-from app.scene_model import SceneModel, TranslationError, record, validate
+from app.scene_model import SceneModel, TranslationError, choose_size, record, validate
 from app.semantic_editor import review_batch
 from app.store import Store
 from app.worker import Interrupted, Work, review_flags
@@ -25,6 +25,27 @@ def line(key, source, target=None, **attrs):
 def actor(source, **values):
     return dict(cue=source, speaker='', listener='', intent='statement',
                 emotion='neutral', follows='independent') | values
+
+
+class ModelSelectionTests(unittest.TestCase):
+    @patch.object(Path, 'is_file', return_value=True)
+    def test_automatic_choice_and_explicit_limits(self, _exists):
+        for vision, light, heavy in [(False, 4300, 6200), (True, 5400, 7200)]:
+            self.assertIsNone(choose_size({}, light - 1, vision=vision))
+            self.assertEqual(choose_size({}, light, vision=vision), '2B')
+            self.assertEqual(choose_size({}, heavy - 1, vision=vision), '2B')
+            self.assertEqual(choose_size({}, heavy, vision=vision), '4B')
+            self.assertIsNone(choose_size({'editorial_model':'4B'}, heavy - 1, vision=vision))
+            self.assertEqual(choose_size({'editorial_model':'2B'}, heavy, vision=vision), '2B')
+            self.assertIsNone(choose_size({'memory_floor_mib':heavy + 1}, heavy, vision=vision))
+
+    def test_missing_or_incompatible_projector_cannot_enable_vision(self):
+        with patch.object(Path, 'is_file', lambda f: '4B-mmproj' not in f.name):
+            self.assertEqual(choose_size({}, 8000, vision=True), '2B')
+            self.assertIsNone(choose_size({'editorial_model':'4B'}, 8000, vision=True))
+            self.assertEqual(choose_size({}, 8000), '4B')
+        with patch.object(Path, 'is_file', lambda f: 'mmproj' not in f.name):
+            self.assertIsNone(choose_size({}, 8000, vision=True))
 
 
 class Answers:

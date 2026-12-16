@@ -16,6 +16,7 @@ function Get-Sha256 {
 }
 
 function Get-StudioModelAssets {
+    $lightBase = 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae'
     $visualBase = 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523'
     return [ordered]@{
         translation = @{
@@ -33,8 +34,15 @@ function Get-StudioModelAssets {
         reviewer = @{
             Name = 'Qwen3.5-2B-Q4_K_M.gguf'
             Bytes = 1280835840
-            BaseUrl = 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae'
+            BaseUrl = $lightBase
             Hash = 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'
+        }
+        lightprojector = @{
+            Name = 'Qwen3.5-2B-mmproj-F16.gguf'
+            RemoteName = 'mmproj-F16.gguf'
+            Bytes = 668227264
+            BaseUrl = $lightBase
+            Hash = '7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7'
         }
         director = @{
             Name = 'Qwen3.5-4B-Q4_K_M.gguf'
@@ -68,6 +76,7 @@ function Get-StudioInstallPlan {
     $components = [ordered]@{
         japanese = 'InstallJapaneseTranslator'
         reviewer = 'InstallReviewer'
+        lightprojector = 'InstallEditorial'
         director = 'InstallVisualDirector'
         projector = 'InstallVisualDirector'
         ctd = 'InstallComicTextDetector'
@@ -108,6 +117,13 @@ function Get-StudioInstallPlan {
     }
     if ('director' -in $selected -or 'projector' -in $selected) {
         $selected = @($selected | Where-Object { $_ -notin @('director', 'projector') }) + @('director', 'projector')
+    }
+    if ('lightprojector' -in $selected -and 'reviewer' -notin $selected) {
+        $selected += 'reviewer'
+    }
+    if ($Options['Repair'] -and 'reviewer' -in $selected -and 'director' -in $selected -and
+            'lightprojector' -notin $selected) {
+        $selected += 'lightprojector'
     }
     $models = @($assets.Keys | Where-Object { $_ -in $selected })
     $inpaint = @()

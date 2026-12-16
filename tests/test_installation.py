@@ -43,8 +43,9 @@ class InstallationTests(unittest.TestCase):
     def test_default_dry_run_pins_both_qwens_and_their_proper_projector(self):
         plan = self.plan()
         self.assertTrue(plan['Editorial'])
-        self.assertEqual(plan['Models'], ['translation', 'japanese', 'reviewer', 'director', 'projector'])
-        self.assertEqual(plan['ModelBytes'], 7_849_832_544)
+        self.assertEqual(plan['Models'], ['translation', 'japanese', 'reviewer', 'lightprojector',
+                                          'director', 'projector'])
+        self.assertEqual(plan['ModelBytes'], 8_518_059_808)
         self.assertEqual(plan['Inpaint'], ['--comic-text-detector', '--lama'])
         self.assertEqual(list(self.root.iterdir()), [self.scripts])
         (self.scripts / 'probe.ps1').write_text(
@@ -56,6 +57,8 @@ class InstallationTests(unittest.TestCase):
             self.assertRegex(url, r'^https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/[^/]+\.gguf$')
         self.assertEqual(urls[-1], urls[-2].rsplit('/', 1)[0] + '/mmproj-F16.gguf')
         self.assertIn('Qwen3.5-4B', urls[-1])
+        self.assertEqual(urls[3], urls[2].rsplit('/', 1)[0] + '/mmproj-F16.gguf')
+        self.assertIn('Qwen3.5-2B', urls[3])
 
     def test_minimal_and_individual_options(self):
         self.assertEqual(self.plan('-Minimal')['Components'], ['translation'])
@@ -70,6 +73,10 @@ class InstallationTests(unittest.TestCase):
         models.mkdir()
         (models / 'Hy-MT3-1.8B-Q4_K_M.gguf').touch()
         self.assertEqual(self.plan('-Repair')['Components'], ['translation'])
+        light = models / 'Qwen3.5-2B-mmproj-F16.gguf'
+        light.touch()
+        self.assertEqual(self.plan('-Repair')['Models'], ['translation', 'reviewer', 'lightprojector'])
+        light.unlink()
         (models / 'Qwen3.5-4B-Q4_K_M.gguf').touch()
         (self.root / '.runtime').mkdir()
         profile = self.root / '.runtime' / 'installation-components.txt'
@@ -98,6 +105,7 @@ class InstallationTests(unittest.TestCase):
         model.write_bytes(b'abc')
         self.execute(*base, '-Minimal')
         missing = self.execute(*base, '-InstallEditorial', expected=1)
+        self.assertIn('Proyector visual Qwen3.5 2B: pendiente', missing)
         self.assertIn('Proyector visual Qwen3.5 4B: pendiente', missing)
 
 
